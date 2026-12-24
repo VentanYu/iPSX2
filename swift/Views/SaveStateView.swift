@@ -1,19 +1,5 @@
-// SaveStateView.swift — save/load state sheet
+// SaveStateView.swift — Save States page inside the in-game side panel
 // SPDX-License-Identifier: GPL-3.0+
-//
-// [S2] Shaped for iPhone rather than transplanted from a desktop dialog:
-//
-//  - It is a sheet with .medium/.large detents over a translucent material, so the game stays
-//    visible behind it and a half-height glance is enough to pick a slot. A modal that covers
-//    the game would make "which moment am I saving?" unanswerable.
-//  - Slots are a horizontal shelf of thumbnail cards. A vertical grid runs out of room in
-//    landscape, which is the orientation games actually run in, and thumbnails are the whole
-//    point of the screen.
-//  - Load and Save are a segmented mode rather than two buttons on every card, so the common
-//    action is a single tap on a big target instead of a tap plus a menu choice.
-//  - Destructive and rare actions (overwrite, delete, restore backup) are a confirmation
-//    dialog and a context menu, which is where iOS users expect them.
-//  - Timestamps are relative and localised via RelativeDateTimeFormatter.
 
 import SwiftUI
 
@@ -44,13 +30,21 @@ enum SaveStateMode: String, CaseIterable {
     case save = "Save"
 }
 
-struct SaveStateView: View {
-    @Environment(\.dismiss) private var dismiss
+/// The Save States page shown as a secondary view inside the in-game side panel. Touch keeps the
+/// Load/Save mode picker and context menu; a connected controller drives it with direct buttons.
+struct SaveStatePanelView: View {
+    @Binding var focusSlot: Int
+    let bottomInset: CGFloat
+    let onLoaded: () -> Void
+    let onBack: () -> Void
+
     @State private var slots: [SaveStateSlot] = []
     @State private var mode: SaveStateMode = .load
     @State private var confirmSlot: SaveStateSlot? = nil
     @State private var deleteSlot: SaveStateSlot? = nil
     @State private var banner: String? = nil
+    @State private var gamepad = GamepadObserver.shared
+    @State private var settings = SettingsStore.shared
 
     private static let relative: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
@@ -58,27 +52,25 @@ struct SaveStateView: View {
         return f
     }()
 
+    private static let absolute: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return f
+    }()
+
     var body: some View {
-        NavigationStack {
-            Group {
-                if !iPSX2Bridge.canUseSaveStates() {
-                    unavailable
-                } else {
-                    content
-                }
-            }
-            .navigationTitle("Save States")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                }
+        Group {
+            if !iPSX2Bridge.canUseSaveStates() {
+                unavailable
+            } else {
+                content
             }
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .presentationBackground(.regularMaterial)
         .onAppear(perform: reload)
+        .onChange(of: gamepad.uiActionCount) { _, _ in
+            handleAction(gamepad.consumeLastAction())
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("iPSX2SaveStateSaved"))) { _ in
             reload()
             flash("Saved")
@@ -86,7 +78,7 @@ struct SaveStateView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("iPSX2SaveStateLoaded"))) { note in
             let ok = (note.userInfo?["success"] as? NSNumber)?.boolValue ?? false
             if ok {
-                dismiss()
+                onLoaded()
             } else {
                 flash("Load failed")
             }
@@ -97,8 +89,7 @@ struct SaveStateView: View {
             titleVisibility: .visible
         ) {
             Button("Overwrite", role: .destructive) {
-                if let s = confirmSlot { save(s.index) }
-                confirmSlot = nil
+                performOverwrite()
             }
             Button("Cancel", role: .cancel) { confirmSlot = nil }
         } message: {
@@ -110,12 +101,7 @@ struct SaveStateView: View {
             titleVisibility: .visible
         ) {
             Button("Delete", role: .destructive) {
-                if let s = deleteSlot {
-                    _ = iPSX2Bridge.deleteState(inSlot: Int32(s.index))
-                    reload()
-                    haptic(.rigid)
-                }
-                deleteSlot = nil
+                performDelete()
             }
             Button("Cancel", role: .cancel) { deleteSlot = nil }
         } message: {
@@ -124,33 +110,41 @@ struct SaveStateView: View {
     }
 
     private var content: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 10) {
             Picker("Mode", selection: $mode) {
                 ForEach(SaveStateMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
-            .padding(.horizontal)
+            .padding(.horizontal, 16)
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(slots) { slot in
-                        slotCard(slot)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 4) {
+                        ForEach(slots) { slot in
+                            slotRow(slot)
+                                .id(slot.index)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 4)
+                }
+                .onAppear {
+                    DispatchQueue.main.async {
+                        proxy.scrollTo(focusSlot, anchor: .center)
                     }
                 }
-                .padding(.horizontal)
-                .padding(.bottom, 4)
+                .onChange(of: focusSlot) { _, newValue in
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        proxy.scrollTo(newValue, anchor: .center)
+                    }
+                }
             }
 
-            Text(mode == .load
-                 ? "Tap a slot to load it. Touch and hold for more."
-                 : "Tap a slot to save into it.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal)
-
-            Spacer(minLength: 0)
+            tips
+                .padding(.horizontal, 16)
+                .padding(.bottom, bottomInset + 12)
         }
-        .padding(.top, 8)
+        .padding(.top, 4)
         .overlay(alignment: .top) {
             if let banner {
                 Text(banner)
@@ -164,57 +158,73 @@ struct SaveStateView: View {
         .animation(.snappy, value: banner)
     }
 
-    private func slotCard(_ slot: SaveStateSlot) -> some View {
-        // Loading an empty slot is impossible, so it reads as disabled rather than failing on tap.
+    private var tips: some View {
+        VStack(spacing: 4) {
+            // Touch instructions stay visible even while a controller is connected, and
+            // long-press stays available in both Load and Save modes.
+            Text((mode == .load ? "Tap a slot to load it." : "Tap a slot to save into it.")
+                 + " Touch and hold for more.")
+            if gamepad.isConnected {
+                controllerHint
+            }
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .multilineTextAlignment(.center)
+    }
+
+    private var controllerHint: Text {
+        let confirmIsCircle = settings.confirmButton == .circle
+        let confirmSymbol = confirmIsCircle ? "circle" : "xmark"
+        let backSymbol = confirmIsCircle ? "xmark" : "circle"
+        return Text("\(Image(systemName: confirmSymbol)) Load · \(Image(systemName: "triangle")) Save · \(Image(systemName: "square")) Delete · \(Image(systemName: backSymbol)) Back")
+    }
+
+    private func slotRow(_ slot: SaveStateSlot) -> some View {
         let enabled = (mode == .save) || slot.exists
+        let focused = gamepad.isConnected && focusSlot == slot.index
 
         return Button {
             tap(slot)
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                ZStack {
-                    if let img = slot.screenshot {
-                        Image(uiImage: img).resizable().aspectRatio(contentMode: .fill)
-                    } else if slot.exists {
-                        // A state written before thumbnails existed. It is perfectly loadable, so
-                        // it must not look like an empty slot — solid fill and a document icon,
-                        // not the dashed "nothing here" box.
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(.quaternary)
-                            .overlay {
-                                Image(systemName: "doc.fill")
-                                    .font(.title2)
-                                    .foregroundStyle(.secondary)
-                            }
+            HStack(spacing: 12) {
+                Text("\(slot.index)")
+                    .font(.headline.monospacedDigit())
+                    .frame(width: 22, alignment: .leading)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    if slot.exists, let date = slot.date {
+                        Text(Self.absolute.string(from: date))
+                            .font(.caption.weight(.medium))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Text(Self.relative.localizedString(for: date, relativeTo: Date()))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     } else {
-                        RoundedRectangle(cornerRadius: 8)
-                            .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5]))
-                            .foregroundStyle(.tertiary)
-                            .overlay {
-                                Image(systemName: mode == .save ? "plus" : "square.slash")
-                                    .font(.title2)
-                                    .foregroundStyle(.tertiary)
-                            }
+                        Text("Empty")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
-                .frame(width: 148, height: 111)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(alignment: .topLeading) {
-                    Text("\(slot.index)")
-                        .font(.caption2.weight(.bold))
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(.black.opacity(0.55), in: Capsule())
-                        .foregroundStyle(.white)
-                        .padding(6)
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                Text(slot.date.map { Self.relative.localizedString(for: $0, relativeTo: Date()) } ?? "Empty")
-                    .font(.caption)
-                    .foregroundStyle(slot.exists ? .primary : .secondary)
-                    .lineLimit(1)
+                thumbnail(slot)
             }
-            .frame(width: 148)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
             .opacity(enabled ? 1.0 : 0.4)
+            .background(
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(focused ? Color.accentColor.opacity(0.22) : Color.clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(focused ? Color.accentColor : Color.clear, lineWidth: 2)
+            )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
@@ -251,6 +261,36 @@ struct SaveStateView: View {
             : "Slot \(slot.index), empty")
     }
 
+    private func thumbnail(_ slot: SaveStateSlot) -> some View {
+        ZStack {
+            if let img = slot.screenshot {
+                Image(uiImage: img).resizable().aspectRatio(contentMode: .fill)
+            } else if slot.exists {
+                // A state written before thumbnails existed. It is perfectly loadable, so
+                // it must not look like an empty slot — solid fill and a document icon,
+                // not the dashed "nothing here" box.
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(.quaternary)
+                    .overlay {
+                        Image(systemName: "doc.fill")
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                    }
+            } else {
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5]))
+                    .foregroundStyle(.tertiary)
+                    .overlay {
+                        Image(systemName: mode == .save ? "plus" : "square.slash")
+                            .font(.body)
+                            .foregroundStyle(.tertiary)
+                    }
+            }
+        }
+        .frame(width: 96, height: 54)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+    }
+
     private var unavailable: some View {
         VStack(spacing: 12) {
             Image(systemName: "tray.slash").font(.system(size: 40)).foregroundStyle(.secondary)
@@ -260,7 +300,10 @@ struct SaveStateView: View {
                 .multilineTextAlignment(.center)
         }
         .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+
+    // MARK: - Touch actions
 
     private func tap(_ slot: SaveStateSlot) {
         switch mode {
@@ -284,6 +327,9 @@ struct SaveStateView: View {
 
     private func reload() {
         slots = iPSX2Bridge.saveStateSlots().map { SaveStateSlot($0) }
+        if !slots.isEmpty && !slots.contains(where: { $0.index == focusSlot }) {
+            focusSlot = slots[0].index
+        }
     }
 
     private func flash(_ text: String) {
@@ -296,5 +342,79 @@ struct SaveStateView: View {
 
     private func haptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
         UIImpactFeedbackGenerator(style: style).impactOccurred()
+    }
+
+    // MARK: - Controller actions
+
+    private func handleAction(_ action: GamepadUIAction?) {
+        guard let action else { return }
+
+        // A confirmation dialog consumes confirm/back until it is dismissed.
+        if confirmSlot != nil {
+            if action == .confirm { performOverwrite() }
+            else if action == .back { confirmSlot = nil }
+            return
+        }
+        if deleteSlot != nil {
+            if action == .confirm { performDelete() }
+            else if action == .back { deleteSlot = nil }
+            return
+        }
+
+        if action == .back {
+            onBack()
+            return
+        }
+        guard !slots.isEmpty else { return }
+
+        switch action {
+        case .up:
+            moveFocus(-1)
+        case .down:
+            moveFocus(1)
+        case .confirm:
+            guard let slot = focusedSlot, slot.exists else { return }
+            iPSX2Bridge.loadState(fromSlot: Int32(slot.index), backup: false)
+            haptic(.medium)
+        case .save:
+            guard let slot = focusedSlot else { return }
+            if slot.exists {
+                confirmSlot = slot
+            } else {
+                save(slot.index)
+            }
+        case .delete:
+            guard let slot = focusedSlot, slot.exists else { return }
+            deleteSlot = slot
+        case .back:
+            break
+        }
+    }
+
+    private var focusedSlot: SaveStateSlot? {
+        slots.first { $0.index == focusSlot }
+    }
+
+    private func moveFocus(_ delta: Int) {
+        guard !slots.isEmpty else { return }
+        let current = slots.firstIndex { $0.index == focusSlot } ?? 0
+        let target = min(max(current + delta, 0), slots.count - 1)
+        focusSlot = slots[target].index
+    }
+
+    private func performOverwrite() {
+        if let slot = confirmSlot {
+            save(slot.index)
+        }
+        confirmSlot = nil
+    }
+
+    private func performDelete() {
+        if let slot = deleteSlot {
+            _ = iPSX2Bridge.deleteState(inSlot: Int32(slot.index))
+            reload()
+            haptic(.rigid)
+        }
+        deleteSlot = nil
     }
 }

@@ -4,13 +4,34 @@
 import SwiftUI
 
 struct GameScreenView: View {
+    private enum PanelPage {
+        case main
+        case saveStates
+    }
+
+    private enum PanelItem: String {
+        case osd
+        case virtualPad
+        case fullScreen
+        case fastForward
+        case slowMotion
+        case quickSave
+        case quickLoad
+        case saveStates
+        case restart
+        case backToMenu
+    }
+
     @State private var appState = AppState.shared
     @State private var settings = SettingsStore.shared
     @State private var gamepad = GamepadObserver.shared
     @State private var fullScreen = false
-    @State private var showSaveStates = false
     @State private var showPanel = false
+    @State private var panelPage: PanelPage = .main
+    @State private var mainFocus: PanelItem = .osd
+    @State private var saveFocusSlot = 1
     @State private var limiter: iPSX2LimiterMode = .normal
+    @State private var isLandscapeNow = false
     /// What the OSD toggle comes back to. Seeded from the stored preset on appear so that a
     /// session which starts with the overlay off still has something to restore.
     @State private var lastOsdPreset: OsdPreset = .simple
@@ -69,21 +90,21 @@ struct GameScreenView: View {
                 }
             }
             .animation(.easeOut(duration: 0.22), value: showPanel)
+            .onChange(of: geo.size, initial: true) { _, newSize in
+                isLandscapeNow = newSize.width > newSize.height
+            }
         }
         .onChange(of: fullScreen) { _, newValue in
             iPSX2Bridge.setFullScreen(newValue)
         }
-        .sheet(isPresented: $showSaveStates) {
-            SaveStateView()
-        }
         .onChange(of: showPanel) { _, _ in
-            syncPausedState()
-        }
-        .onChange(of: showSaveStates) { _, _ in
             syncPausedState()
         }
         .onChange(of: gamepad.homePressCount) { _, _ in
             togglePanelFromGamepad()
+        }
+        .onChange(of: gamepad.uiActionCount) { _, _ in
+            handleGamepadAction()
         }
         .onAppear {
             limiter = iPSX2Bridge.limiterMode()
@@ -125,27 +146,33 @@ struct GameScreenView: View {
         .accessibilityLabel("Menu")
     }
 
-    // MARK: - Side panel
+    // MARK: - Side panel state
 
     /// The emulator pause state is derived solely from the UI: the game is paused exactly when
-    /// the panel or the save-state sheet is on screen, and running otherwise.
+    /// the panel is on screen, and running otherwise.
     private func syncPausedState() {
-        iPSX2Bridge.setPaused(showPanel || showSaveStates)
+        iPSX2Bridge.setPaused(showPanel)
     }
 
     private func openPanel() {
-        guard !showPanel, !showSaveStates else { return }
+        guard !showPanel else { return }
+        panelPage = .main
+        let items = mainItems(isLandscape: isLandscapeNow)
+        mainFocus = resolvedMainFocus(in: items)
         showPanel = true
     }
 
     private func closePanel() {
         guard showPanel else { return }
         showPanel = false
+        panelPage = .main
+    }
+
+    private func backToMainPanel() {
+        panelPage = .main
     }
 
     private func togglePanelFromGamepad() {
-        // The save-state sheet is modal and pauses on its own; ignore Home while it is up.
-        guard !showSaveStates else { return }
         if showPanel {
             closePanel()
         } else {
@@ -159,11 +186,111 @@ struct GameScreenView: View {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
+    // MARK: - Main panel items
+
+    private func mainItems(isLandscape: Bool) -> [PanelItem] {
+        var items: [PanelItem] = [.osd, .virtualPad]
+        if isLandscape { items.append(.fullScreen) }
+        items += [.fastForward, .slowMotion, .quickSave, .quickLoad, .saveStates]
+        if appState.runningGamePath != nil, appState.runningGameName != nil {
+            items.append(.restart)
+        }
+        items.append(.backToMenu)
+        return items
+    }
+
+    private func resolvedMainFocus(in items: [PanelItem]) -> PanelItem {
+        items.contains(mainFocus) ? mainFocus : (items.first ?? .osd)
+    }
+
+    private func shouldInsertDivider(before item: PanelItem, in items: [PanelItem]) -> Bool {
+        if item == .fastForward || item == .quickSave || item == .restart { return true }
+        if item == .backToMenu && !items.contains(.restart) { return true }
+        return false
+    }
+
+    private var osdBinding: Binding<Bool> {
+        Binding(
+            get: { settings.osdPreset != .off },
+            set: { on in settings.osdPreset = on ? lastOsdPreset : .off }
+        )
+    }
+
+    private func performMainItem(_ item: PanelItem) {
+        switch item {
+        case .osd:
+            osdBinding.wrappedValue.toggle()
+        case .virtualPad:
+            settings.padVisible.toggle()
+        case .fullScreen:
+            fullScreen.toggle()
+        case .fastForward:
+            setLimiter(limiter == .turbo ? .normal : .turbo)
+        case .slowMotion:
+            setLimiter(limiter == .slowMotion ? .normal : .slowMotion)
+        case .quickSave:
+            iPSX2Bridge.saveState(toSlot: 1)
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        case .quickLoad:
+            iPSX2Bridge.loadState(fromSlot: 1, backup: false)
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        case .saveStates:
+            panelPage = .saveStates
+        case .restart:
+            if let path = appState.runningGamePath, let title = appState.runningGameName {
+                closePanel()
+                appState.shutdownAndBoot(path: path, title: title)
+            }
+        case .backToMenu:
+            closePanel()
+            appState.returnToMenu()
+        }
+    }
+
+    private func handleGamepadAction() {
+        guard showPanel, panelPage == .main else { return }
+        guard let action = gamepad.consumeLastAction() else { return }
+        let items = mainItems(isLandscape: isLandscapeNow)
+        guard !items.isEmpty else { return }
+        let current = resolvedMainFocus(in: items)
+        let index = items.firstIndex(of: current) ?? 0
+
+        switch action {
+        case .up:
+            mainFocus = items[max(index - 1, 0)]
+        case .down:
+            mainFocus = items[min(index + 1, items.count - 1)]
+        case .confirm:
+            mainFocus = current
+            performMainItem(current)
+        case .back:
+            closePanel()
+        case .save, .delete:
+            break
+        }
+    }
+
+    // MARK: - Side panel views
+
     private func sideMenuPanel(width: CGFloat, topInset: CGFloat, bottomInset: CGFloat, isLandscape: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Menu")
-                    .font(.title3.weight(.semibold))
+            HStack(spacing: 8) {
+                if panelPage == .saveStates {
+                    Button {
+                        backToMainPanel()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.headline.weight(.semibold))
+                            .frame(width: 32, height: 32)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Back")
+                    Text("Save States")
+                        .font(.title3.weight(.semibold))
+                } else {
+                    Text("Menu")
+                        .font(.title3.weight(.semibold))
+                }
                 Spacer()
                 Button {
                     closePanel()
@@ -180,67 +307,15 @@ struct GameScreenView: View {
             .padding(.top, topInset + 12)
             .padding(.bottom, 8)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    // Turning the overlay back on restores whatever preset was last chosen in Settings,
-                    // rather than dropping to Simple and quietly discarding the user's selection.
-                    toggleRow("OSD", systemImage: "speedometer", isOn: Binding(
-                        get: { settings.osdPreset != .off },
-                        set: { on in settings.osdPreset = on ? lastOsdPreset : .off }
-                    ))
-                    toggleRow("Virtual Pad", systemImage: "gamecontroller", isOn: $settings.padVisible)
-                    if isLandscape {
-                        toggleRow("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right", isOn: $fullScreen)
-                    }
-
-                    sectionDivider
-
-                    // [SPEED] Fast-forward and slow-motion are toggles rather than a picker: during play
-                    // you want one tap to go fast and one tap to come back, not a menu of four modes.
-                    // Selecting one clears the other, since the limiter holds a single mode.
-                    toggleRow("Fast Forward", systemImage: "forward.fill", isOn: Binding(
-                        get: { limiter == .turbo },
-                        set: { on in setLimiter(on ? .turbo : .normal) }
-                    ))
-                    toggleRow("Slow Motion", systemImage: "backward.fill", isOn: Binding(
-                        get: { limiter == .slowMotion },
-                        set: { on in setLimiter(on ? .slowMotion : .normal) }
-                    ))
-
-                    sectionDivider
-
-                    // [S2] Quick slot 1 is here so the common case is one tap without opening a sheet;
-                    // the sheet is for choosing a slot and seeing thumbnails.
-                    actionRow("Quick Save", systemImage: "tray.and.arrow.up") {
-                        iPSX2Bridge.saveState(toSlot: 1)
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    }
-                    actionRow("Quick Load", systemImage: "tray.and.arrow.down") {
-                        iPSX2Bridge.loadState(fromSlot: 1, backup: false)
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    }
-                    actionRow("Save States…", systemImage: "square.stack") {
-                        // Keep the game paused while the sheet is up; closing the sheet resumes it.
-                        closePanel()
-                        showSaveStates = true
-                    }
-
-                    sectionDivider
-
-                    // Several settings only take effect on a fresh boot. Without this the only way to
-                    // get one was to leave the game, stop the VM and start it again from the library.
-                    if let path = appState.runningGamePath, let title = appState.runningGameName {
-                        actionRow("Restart Game", systemImage: "arrow.clockwise") {
-                            closePanel()
-                            appState.shutdownAndBoot(path: path, title: title)
-                        }
-                    }
-                    actionRow("Back to Menu", systemImage: "list.bullet") {
-                        closePanel()
-                        appState.returnToMenu()
-                    }
-                }
-                .padding(.bottom, bottomInset + 16)
+            if panelPage == .saveStates {
+                SaveStatePanelView(
+                    focusSlot: $saveFocusSlot,
+                    bottomInset: bottomInset,
+                    onLoaded: { closePanel() },
+                    onBack: { backToMainPanel() }
+                )
+            } else {
+                mainPanelList(isLandscape: isLandscape, bottomInset: bottomInset)
             }
         }
         .frame(width: width, alignment: .leading)
@@ -250,30 +325,128 @@ struct GameScreenView: View {
         .ignoresSafeArea()
     }
 
-    private func toggleRow(_ title: String, systemImage: String, isOn: Binding<Bool>) -> some View {
+    private func mainPanelList(isLandscape: Bool, bottomInset: CGFloat) -> some View {
+        let items = mainItems(isLandscape: isLandscape)
+        let focused = resolvedMainFocus(in: items)
+
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(items, id: \.self) { item in
+                        if shouldInsertDivider(before: item, in: items) {
+                            sectionDivider
+                        }
+                        mainRow(item, focused: gamepad.isConnected && focused == item)
+                            .id(item)
+                    }
+                }
+                .padding(.bottom, bottomInset + 16)
+            }
+            .onAppear {
+                DispatchQueue.main.async {
+                    proxy.scrollTo(focused, anchor: .center)
+                }
+            }
+            .onChange(of: mainFocus) { _, newValue in
+                withAnimation(.easeOut(duration: 0.15)) {
+                    proxy.scrollTo(newValue, anchor: .center)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func mainRow(_ item: PanelItem, focused: Bool) -> some View {
+        switch item {
+        // Turning the overlay back on restores whatever preset was last chosen in Settings,
+        // rather than dropping to Simple and quietly discarding the user's selection.
+        case .osd:
+            toggleRow("OSD", systemImage: "speedometer", isOn: osdBinding, focused: focused)
+        case .virtualPad:
+            toggleRow("Virtual Pad", systemImage: "gamecontroller", isOn: $settings.padVisible, focused: focused)
+        case .fullScreen:
+            toggleRow("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right", isOn: $fullScreen, focused: focused)
+        // [SPEED] Fast-forward and slow-motion are toggles rather than a picker: during play
+        // you want one tap to go fast and one tap to come back, not a menu of four modes.
+        // Selecting one clears the other, since the limiter holds a single mode.
+        case .fastForward:
+            toggleRow("Fast Forward", systemImage: "forward.fill", isOn: Binding(
+                get: { limiter == .turbo },
+                set: { on in setLimiter(on ? .turbo : .normal) }
+            ), focused: focused)
+        case .slowMotion:
+            toggleRow("Slow Motion", systemImage: "backward.fill", isOn: Binding(
+                get: { limiter == .slowMotion },
+                set: { on in setLimiter(on ? .slowMotion : .normal) }
+            ), focused: focused)
+        // [S2] Quick slot 1 is here so the common case is one tap without opening a page;
+        // the Save States page is for choosing a slot and seeing thumbnails.
+        case .quickSave:
+            actionRow("Quick Save", systemImage: "tray.and.arrow.up", focused: focused) {
+                performMainItem(.quickSave)
+            }
+        case .quickLoad:
+            actionRow("Quick Load", systemImage: "tray.and.arrow.down", focused: focused) {
+                performMainItem(.quickLoad)
+            }
+        case .saveStates:
+            actionRow("Save States…", systemImage: "square.stack", focused: focused) {
+                performMainItem(.saveStates)
+            }
+        // Several settings only take effect on a fresh boot. Without this the only way to
+        // get one was to leave the game, stop the VM and start it again from the library.
+        case .restart:
+            actionRow("Restart Game", systemImage: "arrow.clockwise", focused: focused) {
+                performMainItem(.restart)
+            }
+        case .backToMenu:
+            actionRow("Back to Menu", systemImage: "list.bullet", focused: focused) {
+                performMainItem(.backToMenu)
+            }
+        }
+    }
+
+    private func toggleRow(_ title: String, systemImage: String, isOn: Binding<Bool>, focused: Bool) -> some View {
         Toggle(isOn: isOn) {
             Label(title, systemImage: systemImage)
         }
         .toggleStyle(.switch)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 8)
         .padding(.vertical, 10)
+        .panelRowHighlight(focused)
     }
 
-    private func actionRow(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+    private func actionRow(_ title: String, systemImage: String, focused: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: systemImage)
                 .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 8)
                 .padding(.vertical, 12)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .panelRowHighlight(focused)
     }
 
     private var sectionDivider: some View {
         Divider()
             .padding(.horizontal, 16)
             .padding(.vertical, 4)
+    }
+}
+
+private extension View {
+    func panelRowHighlight(_ focused: Bool) -> some View {
+        self
+            .background(
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(focused ? Color.accentColor.opacity(0.22) : Color.clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(focused ? Color.accentColor : Color.clear, lineWidth: 2)
+            )
+            .padding(.horizontal, 8)
     }
 }
