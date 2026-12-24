@@ -295,10 +295,14 @@ static void VMThreadFunc() {
                 VMState state = VMManager::GetState();
                 if (state == VMState::Stopping || state == VMState::Shutdown)
                     break;
-                if (state == VMState::Running)
+                if (state == VMState::Running) {
                     VMManager::Execute();
-                else
+                } else {
+                    // The CPU thread is the only place queued tasks (resume, stop, settings)
+                    // run; without this a paused VM could never be resumed.
+                    Host::PumpMessagesOnCPUThread();
                     std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
             }
 
             Console.WriteLn("[P63] VM run loop exited (state=%d, quit=%d)",
@@ -1746,6 +1750,9 @@ static INISettingsInterface* s_settings_interface = nullptr;
                     } else if (state == VMState::Running) {
                         VMManager::Execute();
                     } else {
+                        // The CPU thread is the only place queued tasks (resume, stop, settings)
+                        // run; without this a paused VM could never be resumed.
+                        Host::PumpMessagesOnCPUThread();
                         std::this_thread::sleep_for(std::chrono::milliseconds(10));
                     }
                 }
