@@ -2263,9 +2263,10 @@ bool VMManager::DoSaveState(const char* filename, s32 slot_for_message, bool zip
 	else
 	{
 		ZipSaveState(std::move(elist), std::move(screenshot), std::move(osd_key), filename, slot_for_message);
+		// [iPSX2] Notify only after the file is actually on disk so UI refreshes see the new slot.
+		Host::OnSaveStateSaved(filename);
 	}
 
-	Host::OnSaveStateSaved(filename);
 	MemcardBusy::CheckSaveStateDependency();
 	return true;
 }
@@ -2300,6 +2301,8 @@ void VMManager::ZipSaveStateOnThread(std::unique_ptr<ArchiveEntryList> elist,
 	s32 slot_for_message)
 {
 	ZipSaveState(std::move(elist), std::move(screenshot), std::move(osd_key), filename.c_str(), slot_for_message);
+	// [iPSX2] The save is complete now; notify from the worker so queued saves also refresh the UI.
+	Host::OnSaveStateSaved(filename);
 
 	// remove ourselves from the thread list. if we're joining, we might not be in there.
 	const auto this_id = std::this_thread::get_id();
