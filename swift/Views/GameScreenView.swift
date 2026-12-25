@@ -74,12 +74,20 @@ struct GameScreenView: View {
 
                 if showPanel {
                     // Dim the whole game area (including the virtual pad) and close on tap.
-                    Color.black.opacity(0.45)
+                    Color.black.opacity(0.2)
                         .ignoresSafeArea()
                         .contentShape(Rectangle())
                         .onTapGesture { closePanel() }
                         .transition(.opacity)
                         .zIndex(1)
+
+                    Color.black.opacity(0.5)
+                        .padding([.vertical, .trailing], -100)
+                        .blur(radius: 50)
+                        .frame(width: panelWidth)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                        .zIndex(2)
 
                     sideMenuPanel(
                         width: panelWidth,
@@ -87,11 +95,11 @@ struct GameScreenView: View {
                         bottomInset: geo.safeAreaInsets.bottom,
                         isLandscape: isLandscape
                     )
-                    .transition(.move(edge: .trailing))
-                    .zIndex(2)
+                    .transition(PanelTransition())
+                    .zIndex(3)
                 }
             }
-            .animation(.easeOut(duration: 0.22), value: showPanel)
+            .animation(.smooth(), value: showPanel)
             .onChange(of: geo.size, initial: true) { _, newSize in
                 isLandscapeNow = newSize.width > newSize.height
             }
@@ -135,16 +143,19 @@ struct GameScreenView: View {
 
     private func menuOverlay(isLandscape: Bool) -> some View {
         VStack {
+            // A controller with a Home button opens the panel with it, so the on-screen
+            // button would be redundant. Controllers without Home keep the button.
+            let showMenu = !gamepad.hasHomeButtonController && !showPanel
             HStack {
                 Spacer()
-                // A controller with a Home button opens the panel with it, so the on-screen
-                // button would be redundant. Controllers without Home keep the button.
-                if !gamepad.hasHomeButtonController {
+                if showMenu {
                     menuButton
+                        .transition(.scale(0.7).combined(with: .opacity))
                 }
             }
             .padding(.top, isLandscape ? 8 : 4)
             .padding(.trailing, isLandscape ? 8 : 4)
+            .animation(.smooth, value: showMenu)
             Spacer()
         }
     }
@@ -349,7 +360,6 @@ struct GameScreenView: View {
         }
         .frame(width: width, alignment: .leading)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(.regularMaterial)
         .contentShape(Rectangle())
         .ignoresSafeArea()
     }
@@ -485,5 +495,16 @@ private extension View {
                     .strokeBorder(focused ? Color.accentColor : Color.clear, lineWidth: 2)
             )
             .padding(.horizontal, 8)
+    }
+}
+
+private struct PanelTransition: Transition {
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        let isIdentity = phase == .identity
+        content
+            .offset(x: isIdentity ? 0 : 150)
+            .opacity(isIdentity ? 1 : 0)
+            .blur(radius: isIdentity ? 0 : 5)
+            .scaleEffect(isIdentity ? 1 : 0.9)
     }
 }
