@@ -65,6 +65,75 @@ struct GamePanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
+            pageContent
+        }
+        .frame(width: width, alignment: .leading)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .contentShape(Rectangle())
+        .coordinateSpace(name: "panel")
+        .ignoresSafeArea()
+    }
+
+    private var header: some View {
+        HStack(spacing: 4) {
+            if panelPage == .saveStates {
+                Button {
+                    onBackToMain()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back")
+                .transition(.blurReplace)
+            }
+            ZStack(alignment: .leading) {
+                if panelPage == .saveStates {
+                    Text("Save States")
+                        .font(.title3.weight(.semibold))
+                        .transition(.blurReplace)
+                } else {
+                    Text("Menu")
+                        .font(.title3.weight(.semibold))
+                        .padding(.leading, 8)
+                        .transition(.blurReplace)
+                }
+            }
+            Spacer(minLength: 0)
+            Button {
+                onClose()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.title2)
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(.primary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close Menu")
+        }
+        .frame(height: 44)
+        .padding(.horizontal, 8)
+        .padding(.top, topInset + 12)
+        .padding(.bottom, 8)
+        .contentShape(Rectangle())
+        .animation(.smooth(duration: 0.28), value: panelPage)
+        .simultaneousGesture(
+            SpatialTapGesture(coordinateSpace: .named("panel"))
+                .onEnded { _ in
+                    // Touching any non-row header area cancels an armed confirmation.
+                    onCancelArmed()
+                    saveCancelToken += 1
+                }
+        )
+    }
+
+    private var pageContent: some View {
+        ZStack(alignment: .topLeading) {
             if panelPage == .saveStates {
                 SaveStatePanelView(
                     focusSlot: $saveFocusSlot,
@@ -73,6 +142,8 @@ struct GamePanelView: View {
                     onLoaded: onLoaded,
                     onBack: onBackToMain
                 )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
             } else {
                 mainPanelList
                     .overlay(alignment: .top) {
@@ -86,57 +157,13 @@ struct GamePanelView: View {
                         }
                     }
                     .animation(.snappy, value: banner)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
             }
         }
-        .frame(width: width, alignment: .leading)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .contentShape(Rectangle())
-        .coordinateSpace(name: "panel")
-        .ignoresSafeArea()
-    }
-
-    private var header: some View {
-        HStack(spacing: 8) {
-            if panelPage == .saveStates {
-                Button {
-                    onBackToMain()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.headline.weight(.semibold))
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Back")
-                Text("Save States")
-                    .font(.title3.weight(.semibold))
-            } else {
-                Text("Menu")
-                    .font(.title3.weight(.semibold))
-            }
-            Spacer()
-            Button {
-                onClose()
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.title2)
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Close Menu")
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, topInset + 12)
-        .padding(.bottom, 8)
-        .contentShape(Rectangle())
-        .simultaneousGesture(
-            SpatialTapGesture(coordinateSpace: .named("panel"))
-                .onEnded { _ in
-                    // Touching any non-row header area cancels an armed confirmation.
-                    onCancelArmed()
-                    saveCancelToken += 1
-                }
-        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .clipped()
+        .animation(.smooth(duration: 0.28), value: panelPage)
     }
 
     private var mainPanelList: some View {
