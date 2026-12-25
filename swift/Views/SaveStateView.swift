@@ -398,7 +398,7 @@ struct SaveStatePanelView: View {
     private func moveFocus(_ delta: Int) {
         guard !slots.isEmpty else { return }
         let current = slots.firstIndex { $0.index == focusSlot } ?? 0
-        let target = min(max(current + delta, 0), slots.count - 1)
+        let target = ((current + delta) % slots.count + slots.count) % slots.count
         focusSlot = slots[target].index
     }
 

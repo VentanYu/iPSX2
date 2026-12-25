@@ -322,9 +322,9 @@ struct GameScreenView: View {
 
         switch action {
         case .up:
-            mainFocus = items[max(index - 1, 0)]
+            mainFocus = items[(index - 1 + items.count) % items.count]
         case .down:
-            mainFocus = items[min(index + 1, items.count - 1)]
+            mainFocus = items[(index + 1) % items.count]
         case .confirm:
             mainFocus = current
             performMainItem(current)
