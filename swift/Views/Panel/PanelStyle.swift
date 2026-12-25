@@ -4,11 +4,16 @@
 import SwiftUI
 
 enum PanelMetrics {
-    /// Main panel rows all use this height so a capsule highlight has a stable radius.
-    static let rowHeight: CGFloat = 44
-    /// Half the main row height: used by the main capsule and the secondary rounded highlight.
+    /// Native switch height, used as the reference content height for all main rows.
+    static let toggleContentHeight: CGFloat = 31
+    static let rowVerticalPadding: CGFloat = 8
+    static let rowLeadingPadding: CGFloat = 14
+    static let rowTrailingPadding: CGFloat = 11
+    /// Main panel row height (toggle height + vertical padding), shared by capsule and secondary radius.
+    static let rowHeight: CGFloat = toggleContentHeight + rowVerticalPadding * 2
     static let highlightRadius: CGFloat = rowHeight / 2
     static let iconSide: CGFloat = 22
+    static let thumbnailCornerRadius: CGFloat = 16
 }
 
 /// Visual state of a panel row. Confirming is the inline "press again" destructive state.
@@ -64,31 +69,44 @@ enum PanelRowShape {
     case rounded
 }
 
+/// Fill behind a row. The confirming (destructive armed) state sweeps a solid red fill in from
+/// the leading edge instead of just snapping the background color.
+private struct PanelRowFill<S: InsettableShape>: View {
+    let shape: S
+    let tone: PanelRowTone
+    let focused: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            let sweep = tone == .confirming ? proxy.size.width : 0
+            ZStack(alignment: .leading) {
+                shape.fill(tone == .confirming ? Color.clear : tone.fill(focused: focused))
+                shape.fill(Color.red)
+                    .mask(alignment: .leading) {
+                        Rectangle().frame(width: sweep, height: proxy.size.height)
+                    }
+            }
+            .animation(.snappy(duration: 0.24, extraBounce: 0.04), value: sweep)
+        }
+    }
+}
+
 extension View {
     /// Highlight fill/stroke without extra layout padding.
     @ViewBuilder
     func panelHighlight(focused: Bool, shape: PanelRowShape, tone: PanelRowTone = .normal) -> some View {
         switch shape {
         case .capsule:
-            self
-                .background(
-                    Capsule().fill(tone.fill(focused: focused))
-                )
-                .overlay(
-                    Capsule().strokeBorder(tone.stroke(focused: focused), lineWidth: 2)
-                )
+            highlighted(as: Capsule(), focused: focused, tone: tone)
         case .rounded:
-            let cornerRadius = PanelMetrics.highlightRadius
-            self
-                .background(
-                    RoundedRectangle(cornerRadius: cornerRadius)
-                        .fill(tone.fill(focused: focused))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: cornerRadius)
-                        .strokeBorder(tone.stroke(focused: focused), lineWidth: 2)
-                )
+            highlighted(as: RoundedRectangle(cornerRadius: PanelMetrics.highlightRadius), focused: focused, tone: tone)
         }
+    }
+
+    private func highlighted<S: InsettableShape>(as shape: S, focused: Bool, tone: PanelRowTone) -> some View {
+        self
+            .background(PanelRowFill(shape: shape, tone: tone, focused: focused))
+            .overlay(shape.strokeBorder(tone.stroke(focused: focused), lineWidth: 2))
     }
 
     /// Main-panel row highlight with its standard horizontal inset.

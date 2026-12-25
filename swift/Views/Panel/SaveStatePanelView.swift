@@ -147,7 +147,7 @@ struct SaveStatePanelView: View {
             }
         }
         .animation(.snappy, value: banner)
-        .animation(.snappy(duration: 0.2), value: armedAction)
+        .animation(.snappy(duration: 0.24, extraBounce: 0.04), value: armedAction)
         .simultaneousGesture(
             SpatialTapGesture(coordinateSpace: .named("panel"))
                 .onEnded { value in
@@ -189,16 +189,14 @@ struct SaveStatePanelView: View {
         return Button {
             tap(slot)
         } label: {
-            Group {
+            ZStack(alignment: .leading) {
                 if armed, let armedAction {
                     Label(armedTitle(armedAction), systemImage: armedIcon(armedAction))
                         .labelStyle(PanelLabelStyle())
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(PanelRowTone.confirming.foreground)
-                        .contentTransition(.opacity)
                         .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                        .panelHighlight(focused: true, shape: .rounded, tone: .confirming)
+                        .transition(.blurReplace)
                 } else {
                     HStack(spacing: 12) {
                         Text("\(slot.index)")
@@ -226,12 +224,13 @@ struct SaveStatePanelView: View {
 
                         thumbnail(slot)
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .opacity(enabled ? 1.0 : 0.4)
-                    .panelHighlight(focused: focused, shape: .rounded)
+                    .transition(.blurReplace)
                 }
             }
+            .opacity(armed ? 1 : (enabled ? 1.0 : 0.4))
+            .padding(8)
+            .padding(.leading, 4)
+            .panelHighlight(focused: armed || focused, shape: .rounded, tone: armed ? .confirming : .normal)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -244,6 +243,7 @@ struct SaveStatePanelView: View {
         .contextMenu {
             if slot.exists {
                 Button {
+                    if gamepad.isConnected { focusSlot = slot.index }
                     disarm()
                     iPSX2Bridge.loadState(fromSlot: Int32(slot.index), backup: false)
                     haptic(.medium)
@@ -255,6 +255,7 @@ struct SaveStatePanelView: View {
 
                 if slot.hasBackup {
                     Button {
+                        if gamepad.isConnected { focusSlot = slot.index }
                         disarm()
                         iPSX2Bridge.loadState(fromSlot: Int32(slot.index), backup: true)
                         haptic(.medium)
@@ -269,6 +270,7 @@ struct SaveStatePanelView: View {
                 }
             } else {
                 Button {
+                    if gamepad.isConnected { focusSlot = slot.index }
                     disarm()
                     save(slot.index)
                 } label: { Label("Save Here", systemImage: "tray.and.arrow.up") }
@@ -290,7 +292,10 @@ struct SaveStatePanelView: View {
 
     private func armedIcon(_ action: ArmedSaveAction) -> String {
         if gamepad.isConnected {
-            return settings.confirmButton == .circle ? "circle" : "xmark"
+            switch action {
+            case .overwrite: return "triangle"
+            case .delete: return "square"
+            }
         }
         switch action {
         case .overwrite: return "tray.and.arrow.up"
@@ -306,7 +311,7 @@ struct SaveStatePanelView: View {
                 // A state written before thumbnails existed. It is perfectly loadable, so
                 // it must not look like an empty slot — solid fill and a document icon,
                 // not the dashed "nothing here" box.
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: PanelMetrics.thumbnailCornerRadius)
                     .fill(.quaternary)
                     .overlay {
                         Image(systemName: "doc.fill")
@@ -314,7 +319,7 @@ struct SaveStatePanelView: View {
                             .foregroundStyle(.secondary)
                     }
             } else {
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: PanelMetrics.thumbnailCornerRadius)
                     .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5]))
                     .foregroundStyle(.tertiary)
                     .overlay {
@@ -325,7 +330,7 @@ struct SaveStatePanelView: View {
             }
         }
         .frame(width: 96, height: 54)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .clipShape(RoundedRectangle(cornerRadius: PanelMetrics.thumbnailCornerRadius))
     }
 
     private var unavailable: some View {
@@ -343,6 +348,9 @@ struct SaveStatePanelView: View {
     // MARK: - Touch actions
 
     private func tap(_ slot: SaveStateSlot) {
+        if gamepad.isConnected {
+            focusSlot = slot.index
+        }
         if let armed = armedAction, armed.slotIndex == slot.index {
             confirm(armed)
             return
@@ -363,7 +371,10 @@ struct SaveStatePanelView: View {
     }
 
     private func arm(_ action: ArmedSaveAction) {
-        withAnimation(.snappy(duration: 0.2)) {
+        if gamepad.isConnected {
+            focusSlot = action.slotIndex
+        }
+        withAnimation(.snappy(duration: 0.24, extraBounce: 0.04)) {
             armedAction = action
         }
     }
@@ -420,9 +431,6 @@ struct SaveStatePanelView: View {
 
         if let armed = armedAction {
             switch action {
-            case .confirm:
-                confirm(armed)
-                return
             case .save:
                 if case .overwrite = armed {
                     confirm(armed)

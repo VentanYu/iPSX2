@@ -90,6 +90,9 @@ struct GameScreenView: View {
                         osdOn: osdBinding,
                         padVisible: $settings.padVisible,
                         fullScreen: $settings.fullScreen,
+                        onFocus: { item in
+                            if gamepad.isConnected { mainFocus = item }
+                        },
                         onCancelArmed: { cancelArmedMain() },
                         onClose: { closePanel() },
                         onBackToMain: { backToMainPanel() },
@@ -252,6 +255,9 @@ struct GameScreenView: View {
     }
 
     private func performMainItem(_ item: PanelItem) {
+        if gamepad.isConnected {
+            mainFocus = item
+        }
         let destructive = item == .restart || item == .exit
         if destructive {
             if armedMainItem == item {

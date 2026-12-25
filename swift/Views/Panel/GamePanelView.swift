@@ -45,6 +45,7 @@ struct GamePanelView: View {
     let padVisible: Binding<Bool>
     let fullScreen: Binding<Bool>
 
+    let onFocus: (PanelItem) -> Void
     let onCancelArmed: () -> Void
     let onClose: () -> Void
     let onBackToMain: () -> Void
@@ -170,7 +171,7 @@ struct GamePanelView: View {
                     }
                 }
         )
-        .animation(.snappy(duration: 0.2), value: armedItem)
+        .animation(.snappy(duration: 0.24, extraBounce: 0.04), value: armedItem)
     }
 
     private static func shouldInsertDivider(before item: PanelItem) -> Bool {
@@ -212,23 +213,23 @@ struct GamePanelView: View {
         // you want one tap to go fast and one tap to come back, not a menu of four modes.
         // Selecting one clears the other, since the limiter holds a single mode.
         case .fastForward:
-            toggleRow("Fast Forward", systemImage: "forward.fill", isOn: cancelling(Binding(
+            toggleRow("Fast Forward", systemImage: "forward.fill", isOn: focusing(.fastForward, Binding(
                 get: { limiter == .turbo },
                 set: { on in onSetLimiter(on ? .turbo : .normal) }
             )), focused: focused)
         case .slowMotion:
-            toggleRow("Slow Motion", systemImage: "backward.fill", isOn: cancelling(Binding(
+            toggleRow("Slow Motion", systemImage: "backward.fill", isOn: focusing(.slowMotion, Binding(
                 get: { limiter == .slowMotion },
                 set: { on in onSetLimiter(on ? .slowMotion : .normal) }
             )), focused: focused)
         case .virtualPad:
-            toggleRow("Virtual Pad", systemImage: "gamecontroller", isOn: cancelling(padVisible), focused: focused)
+            toggleRow("Virtual Pad", systemImage: "gamecontroller", isOn: focusing(.virtualPad, padVisible), focused: focused)
         case .fullScreen:
-            toggleRow("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right", isOn: cancelling(fullScreen), focused: focused)
+            toggleRow("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right", isOn: focusing(.fullScreen, fullScreen), focused: focused)
         // Turning the overlay back on restores whatever preset was last chosen in Settings,
         // rather than dropping to Simple and quietly discarding the user's selection.
         case .osd:
-            toggleRow("OSD", systemImage: "speedometer", isOn: cancelling(osdOn), focused: focused)
+            toggleRow("OSD", systemImage: "speedometer", isOn: focusing(.osd, osdOn), focused: focused)
         }
     }
 
@@ -249,10 +250,11 @@ struct GamePanelView: View {
         }
     }
 
-    private func cancelling(_ binding: Binding<Bool>) -> Binding<Bool> {
+    private func focusing(_ item: PanelItem, _ binding: Binding<Bool>) -> Binding<Bool> {
         Binding(
             get: { binding.wrappedValue },
             set: { newValue in
+                onFocus(item)
                 onCancelArmed()
                 binding.wrappedValue = newValue
             }
@@ -265,20 +267,27 @@ struct GamePanelView: View {
                 .labelStyle(PanelLabelStyle())
         }
         .toggleStyle(.switch)
-        .padding(.horizontal, 8)
-        .frame(height: PanelMetrics.rowHeight)
+        .padding(.leading, PanelMetrics.rowLeadingPadding)
+        .padding(.trailing, PanelMetrics.rowTrailingPadding)
+        .frame(maxWidth: .infinity, minHeight: PanelMetrics.rowHeight, maxHeight: PanelMetrics.rowHeight)
         .panelRowHighlight(focused)
     }
 
     private func actionRow(_ title: String, systemImage: String, focused: Bool, tone: PanelRowTone = .normal, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .labelStyle(PanelLabelStyle())
-                .foregroundStyle(tone.foreground)
-                .contentTransition(.opacity)
-                .frame(maxWidth: .infinity, minHeight: PanelMetrics.rowHeight, alignment: .leading)
-                .padding(.horizontal, 8)
-                .contentShape(Rectangle())
+            ZStack(alignment: .leading) {
+                Label(title, systemImage: systemImage)
+                    .labelStyle(PanelLabelStyle())
+                    .id("\(title)|\(systemImage)")
+                    .transition(.blurReplace)
+            }
+            .fontWeight(tone == .confirming ? .semibold : .regular)
+            .foregroundStyle(tone.foreground)
+            .frame(maxWidth: .infinity, minHeight: PanelMetrics.toggleContentHeight, alignment: .leading)
+            .padding(.leading, PanelMetrics.rowLeadingPadding)
+            .padding(.trailing, PanelMetrics.rowTrailingPadding)
+            .frame(maxWidth: .infinity, minHeight: PanelMetrics.rowHeight, maxHeight: PanelMetrics.rowHeight, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .panelRowHighlight(focused, tone: tone)
