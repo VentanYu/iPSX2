@@ -2207,6 +2207,7 @@ bool VMManager::DoLoadState(const char* filename)
 	if (!SaveState_UnzipFromDisk(filename, &error))
 	{
 		Host::ReportErrorAsync(TRANSLATE_SV("VMManager", "Failed to load save state"), error.GetDescription());
+		Host::OnSaveStateLoaded(filename, false);
 		return false;
 	}
 
@@ -2372,6 +2373,7 @@ bool VMManager::LoadState(const char* filename)
 		Host::AddIconOSDMessage("LoadStateFromSlot", ICON_FA_EXCLAMATION_TRIANGLE,
 			fmt::format(TRANSLATE_FS("VMManager", "Failed to load state (Memory card is busy)")),
 			Host::OSD_QUICK_DURATION);
+		Host::OnSaveStateLoaded(filename, false);
 		return false;
 	}
 
@@ -2391,6 +2393,7 @@ bool VMManager::LoadStateFromSlot(s32 slot, bool backup)
 		Host::AddIconOSDMessage("LoadStateFromSlot", ICON_FA_EXCLAMATION_TRIANGLE,
 			fmt::format(TRANSLATE_FS("VMManager", "There is no saved {} in slot {}."), backup ? TRANSLATE("VMManager", "backup state") : "state", slot),
 			Host::OSD_QUICK_DURATION);
+		Host::OnSaveStateLoaded(filename, false);
 		return false;
 	}
 

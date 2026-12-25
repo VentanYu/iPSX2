@@ -32,6 +32,8 @@ struct GameScreenView: View {
     @State private var saveFocusSlot = 1
     @State private var limiter: iPSX2LimiterMode = .normal
     @State private var isLandscapeNow = false
+    @State private var panelBanner: String? = nil
+    @State private var quickLoadPending = false
     /// What the OSD toggle comes back to. Seeded from the stored preset on appear so that a
     /// session which starts with the overlay off still has something to restore.
     @State private var lastOsdPreset: OsdPreset = .simple
@@ -105,6 +107,21 @@ struct GameScreenView: View {
         }
         .onChange(of: gamepad.uiActionCount) { _, _ in
             handleGamepadAction()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("iPSX2SaveStateSaved"))) { _ in
+            guard showPanel, panelPage == .main else { return }
+            flashBanner("Saved")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("iPSX2SaveStateLoaded"))) { note in
+            guard quickLoadPending else { return }
+            quickLoadPending = false
+            let ok = (note.userInfo?["success"] as? NSNumber)?.boolValue ?? false
+            guard showPanel, panelPage == .main else { return }
+            if ok {
+                closePanel()
+            } else {
+                flashBanner("Load failed")
+            }
         }
         .onAppear {
             limiter = iPSX2Bridge.limiterMode()
@@ -232,6 +249,7 @@ struct GameScreenView: View {
             iPSX2Bridge.saveState(toSlot: 1)
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         case .quickLoad:
+            quickLoadPending = true
             iPSX2Bridge.loadState(fromSlot: 1, backup: false)
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         case .saveStates:
@@ -316,6 +334,17 @@ struct GameScreenView: View {
                 )
             } else {
                 mainPanelList(isLandscape: isLandscape, bottomInset: bottomInset)
+                    .overlay(alignment: .top) {
+                        if let panelBanner {
+                            Text(panelBanner)
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 14).padding(.vertical, 8)
+                                .background(.thinMaterial, in: Capsule())
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                                .padding(.top, 4)
+                        }
+                    }
+                    .animation(.snappy, value: panelBanner)
             }
         }
         .frame(width: width, alignment: .leading)
@@ -433,6 +462,14 @@ struct GameScreenView: View {
         Divider()
             .padding(.horizontal, 16)
             .padding(.vertical, 4)
+    }
+
+    private func flashBanner(_ text: String) {
+        panelBanner = text
+        Task {
+            try? await Task.sleep(for: .seconds(1.4))
+            if panelBanner == text { panelBanner = nil }
+        }
     }
 }
 
