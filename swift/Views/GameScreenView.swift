@@ -25,7 +25,6 @@ struct GameScreenView: View {
     @State private var appState = AppState.shared
     @State private var settings = SettingsStore.shared
     @State private var gamepad = GamepadObserver.shared
-    @State private var fullScreen = false
     @State private var showPanel = false
     @State private var panelPage: PanelPage = .main
     @State private var mainFocus: PanelItem = .osd
@@ -104,7 +103,7 @@ struct GameScreenView: View {
                 isLandscapeNow = newSize.width > newSize.height
             }
         }
-        .onChange(of: fullScreen) { _, newValue in
+        .onChange(of: settings.fullScreen) { _, newValue in
             iPSX2Bridge.setFullScreen(newValue)
         }
         .onChange(of: showPanel) { _, _ in
@@ -134,6 +133,7 @@ struct GameScreenView: View {
         .onAppear {
             limiter = iPSX2Bridge.limiterMode()
             if settings.osdPreset != .off { lastOsdPreset = settings.osdPreset }
+            iPSX2Bridge.setFullScreen(settings.fullScreen)
             syncPausedState()
         }
         .onChange(of: settings.osdPreset) { _, newValue in
@@ -251,7 +251,7 @@ struct GameScreenView: View {
         case .virtualPad:
             settings.padVisible.toggle()
         case .fullScreen:
-            fullScreen.toggle()
+            settings.fullScreen.toggle()
         case .fastForward:
             setLimiter(limiter == .turbo ? .normal : .turbo)
         case .slowMotion:
@@ -404,7 +404,7 @@ struct GameScreenView: View {
         case .virtualPad:
             toggleRow("Virtual Pad", systemImage: "gamecontroller", isOn: $settings.padVisible, focused: focused)
         case .fullScreen:
-            toggleRow("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right", isOn: $fullScreen, focused: focused)
+            toggleRow("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right", isOn: $settings.fullScreen, focused: focused)
         // [SPEED] Fast-forward and slow-motion are toggles rather than a picker: during play
         // you want one tap to go fast and one tap to come back, not a menu of four modes.
         // Selecting one clears the other, since the limiter holds a single mode.

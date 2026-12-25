@@ -342,6 +342,10 @@ final class SettingsStore: @unchecked Sendable {
     var confirmButton: ConfirmButton {
         didSet { iPSX2Bridge.setINIString("iPSX2/UI", key: "ConfirmButton", value: confirmButton.rawValue) }
     }
+    /// In-game full-screen toggle state, persisted across sessions.
+    var fullScreen: Bool {
+        didSet { iPSX2Bridge.setINIBool("iPSX2/UI", key: "FullScreen", value: fullScreen) }
+    }
 
     /// The preset to show, reconciled against the position. `OsdPerformancePos` is seeded to
     /// None on a config that does not mention it, so "nothing configured" reads as OFF here and
@@ -437,6 +441,7 @@ final class SettingsStore: @unchecked Sendable {
         padVisible = iPSX2Bridge.getINIBool("iPSX2/UI", key: "PadVisible", defaultValue: true)
         confirmButton = ConfirmButton(rawValue: iPSX2Bridge.getINIString(
             "iPSX2/UI", key: "ConfirmButton", defaultValue: ConfirmButton.circle.rawValue)) ?? .circle
+        fullScreen = iPSX2Bridge.getINIBool("iPSX2/UI", key: "FullScreen", defaultValue: false)
     }
 
     /// Reload ALL settings from INI (call on VM start/stop)
@@ -498,6 +503,7 @@ final class SettingsStore: @unchecked Sendable {
         padVisible = iPSX2Bridge.getINIBool("iPSX2/UI", key: "PadVisible", defaultValue: true)
         confirmButton = ConfirmButton(rawValue: iPSX2Bridge.getINIString(
             "iPSX2/UI", key: "ConfirmButton", defaultValue: ConfirmButton.circle.rawValue)) ?? .circle
+        fullScreen = iPSX2Bridge.getINIBool("iPSX2/UI", key: "FullScreen", defaultValue: false)
     }
 
     /// Set while a preset is writing the whole item set, so nine individual writes do not each
