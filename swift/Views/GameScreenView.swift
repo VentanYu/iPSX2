@@ -10,16 +10,18 @@ struct GameScreenView: View {
     }
 
     private enum PanelItem: String {
-        case osd
-        case virtualPad
-        case fullScreen
+        case resume
+        case restart
+        case exit
+        case backToLibrary
+        case quickLoad
+        case quickSave
+        case saveStates
         case fastForward
         case slowMotion
-        case quickSave
-        case quickLoad
-        case saveStates
-        case restart
-        case backToMenu
+        case virtualPad
+        case fullScreen
+        case osd
     }
 
     @State private var appState = AppState.shared
@@ -27,12 +29,13 @@ struct GameScreenView: View {
     @State private var gamepad = GamepadObserver.shared
     @State private var showPanel = false
     @State private var panelPage: PanelPage = .main
-    @State private var mainFocus: PanelItem = .osd
+    @State private var mainFocus: PanelItem = .resume
     @State private var saveFocusSlot = 1
     @State private var limiter: iPSX2LimiterMode = .normal
     @State private var isLandscapeNow = false
     @State private var panelBanner: String? = nil
     @State private var quickLoadPending = false
+    @State private var showExitConfirmation = false
     /// What the OSD toggle comes back to. Seeded from the stored preset on appear so that a
     /// session which starts with the overlay off still has something to restore.
     @State private var lastOsdPreset: OsdPreset = .simple
@@ -105,6 +108,18 @@ struct GameScreenView: View {
         }
         .onChange(of: settings.fullScreen) { _, newValue in
             iPSX2Bridge.setFullScreen(newValue)
+        }
+        .confirmationDialog(
+            "Quit Game?",
+            isPresented: $showExitConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Quit", role: .destructive) {
+                quitGame()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This will shut down the running game. All unsaved progress will be lost.")
         }
         .onChange(of: showPanel) { _, _ in
             syncPausedState()
@@ -217,24 +232,22 @@ struct GameScreenView: View {
     // MARK: - Main panel items
 
     private func mainItems(isLandscape: Bool) -> [PanelItem] {
-        var items: [PanelItem] = [.osd, .virtualPad]
-        if isLandscape { items.append(.fullScreen) }
-        items += [.fastForward, .slowMotion, .quickSave, .quickLoad, .saveStates]
+        var items: [PanelItem] = [.resume]
         if appState.runningGamePath != nil, appState.runningGameName != nil {
             items.append(.restart)
         }
-        items.append(.backToMenu)
+        items += [.exit, .backToLibrary, .quickLoad, .quickSave, .saveStates, .fastForward, .slowMotion, .virtualPad]
+        if isLandscape { items.append(.fullScreen) }
+        items.append(.osd)
         return items
     }
 
     private func resolvedMainFocus(in items: [PanelItem]) -> PanelItem {
-        items.contains(mainFocus) ? mainFocus : (items.first ?? .osd)
+        items.contains(mainFocus) ? mainFocus : (items.first ?? .resume)
     }
 
-    private func shouldInsertDivider(before item: PanelItem, in items: [PanelItem]) -> Bool {
-        if item == .fastForward || item == .quickSave || item == .restart { return true }
-        if item == .backToMenu && !items.contains(.restart) { return true }
-        return false
+    private func shouldInsertDivider(before item: PanelItem) -> Bool {
+        item == .quickLoad || item == .fastForward || item == .virtualPad
     }
 
     private var osdBinding: Binding<Bool> {
@@ -246,39 +259,62 @@ struct GameScreenView: View {
 
     private func performMainItem(_ item: PanelItem) {
         switch item {
-        case .osd:
-            osdBinding.wrappedValue.toggle()
-        case .virtualPad:
-            settings.padVisible.toggle()
-        case .fullScreen:
-            settings.fullScreen.toggle()
-        case .fastForward:
-            setLimiter(limiter == .turbo ? .normal : .turbo)
-        case .slowMotion:
-            setLimiter(limiter == .slowMotion ? .normal : .slowMotion)
-        case .quickSave:
-            iPSX2Bridge.saveState(toSlot: 1)
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        case .quickLoad:
-            quickLoadPending = true
-            iPSX2Bridge.loadState(fromSlot: 1, backup: false)
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        case .saveStates:
-            panelPage = .saveStates
+        case .resume:
+            closePanel()
         case .restart:
             if let path = appState.runningGamePath, let title = appState.runningGameName {
                 closePanel()
                 appState.shutdownAndBoot(path: path, title: title)
             }
-        case .backToMenu:
+        case .exit:
+            showExitConfirmation = true
+        case .backToLibrary:
             closePanel()
             appState.returnToMenu()
+        case .quickLoad:
+            quickLoadPending = true
+            iPSX2Bridge.loadState(fromSlot: 1, backup: false)
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        case .quickSave:
+            iPSX2Bridge.saveState(toSlot: 1)
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        case .saveStates:
+            panelPage = .saveStates
+        case .fastForward:
+            setLimiter(limiter == .turbo ? .normal : .turbo)
+        case .slowMotion:
+            setLimiter(limiter == .slowMotion ? .normal : .slowMotion)
+        case .virtualPad:
+            settings.padVisible.toggle()
+        case .fullScreen:
+            settings.fullScreen.toggle()
+        case .osd:
+            osdBinding.wrappedValue.toggle()
         }
+    }
+
+    private func quitGame() {
+        showExitConfirmation = false
+        closePanel()
+        iPSX2Bridge.requestVMStop()
+        appState.runningGameName = nil
+        appState.runningGamePath = nil
+        appState.returnToMenu()
     }
 
     private func handleGamepadAction() {
         guard showPanel, panelPage == .main else { return }
         guard let action = gamepad.consumeLastAction() else { return }
+
+        if showExitConfirmation {
+            if action == .confirm {
+                quitGame()
+            } else if action == .back {
+                showExitConfirmation = false
+            }
+            return
+        }
+
         let items = mainItems(isLandscape: isLandscapeNow)
         guard !items.isEmpty else { return }
         let current = resolvedMainFocus(in: items)
@@ -372,7 +408,7 @@ struct GameScreenView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(items, id: \.self) { item in
-                        if shouldInsertDivider(before: item, in: items) {
+                        if shouldInsertDivider(before: item) {
                             sectionDivider
                         }
                         mainRow(item, focused: gamepad.isConnected && focused == item)
@@ -397,14 +433,38 @@ struct GameScreenView: View {
     @ViewBuilder
     private func mainRow(_ item: PanelItem, focused: Bool) -> some View {
         switch item {
-        // Turning the overlay back on restores whatever preset was last chosen in Settings,
-        // rather than dropping to Simple and quietly discarding the user's selection.
-        case .osd:
-            toggleRow("OSD", systemImage: "speedometer", isOn: osdBinding, focused: focused)
-        case .virtualPad:
-            toggleRow("Virtual Pad", systemImage: "gamecontroller", isOn: $settings.padVisible, focused: focused)
-        case .fullScreen:
-            toggleRow("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right", isOn: $settings.fullScreen, focused: focused)
+        case .resume:
+            actionRow("Resume", systemImage: "play.fill", focused: focused) {
+                performMainItem(.resume)
+            }
+        // Several settings only take effect on a fresh boot. Without this the only way to
+        // get one was to leave the game, stop the VM and start it again from the library.
+        case .restart:
+            actionRow("Restart", systemImage: "arrow.clockwise", focused: focused) {
+                performMainItem(.restart)
+            }
+        case .exit:
+            actionRow("Quit Game", systemImage: "power", focused: focused) {
+                performMainItem(.exit)
+            }
+        case .backToLibrary:
+            actionRow("Back to Library", systemImage: "list.bullet", focused: focused) {
+                performMainItem(.backToLibrary)
+            }
+        // [S2] Quick slot 1 is here so the common case is one tap without opening a page;
+        // the Save States page is for choosing a slot and seeing thumbnails.
+        case .quickLoad:
+            actionRow("Quick Load", systemImage: "tray.and.arrow.down", focused: focused) {
+                performMainItem(.quickLoad)
+            }
+        case .quickSave:
+            actionRow("Quick Save", systemImage: "tray.and.arrow.up", focused: focused) {
+                performMainItem(.quickSave)
+            }
+        case .saveStates:
+            actionRow("Save States…", systemImage: "square.stack", focused: focused) {
+                performMainItem(.saveStates)
+            }
         // [SPEED] Fast-forward and slow-motion are toggles rather than a picker: during play
         // you want one tap to go fast and one tap to come back, not a menu of four modes.
         // Selecting one clears the other, since the limiter holds a single mode.
@@ -418,30 +478,14 @@ struct GameScreenView: View {
                 get: { limiter == .slowMotion },
                 set: { on in setLimiter(on ? .slowMotion : .normal) }
             ), focused: focused)
-        // [S2] Quick slot 1 is here so the common case is one tap without opening a page;
-        // the Save States page is for choosing a slot and seeing thumbnails.
-        case .quickSave:
-            actionRow("Quick Save", systemImage: "tray.and.arrow.up", focused: focused) {
-                performMainItem(.quickSave)
-            }
-        case .quickLoad:
-            actionRow("Quick Load", systemImage: "tray.and.arrow.down", focused: focused) {
-                performMainItem(.quickLoad)
-            }
-        case .saveStates:
-            actionRow("Save States…", systemImage: "square.stack", focused: focused) {
-                performMainItem(.saveStates)
-            }
-        // Several settings only take effect on a fresh boot. Without this the only way to
-        // get one was to leave the game, stop the VM and start it again from the library.
-        case .restart:
-            actionRow("Restart Game", systemImage: "arrow.clockwise", focused: focused) {
-                performMainItem(.restart)
-            }
-        case .backToMenu:
-            actionRow("Back to Menu", systemImage: "list.bullet", focused: focused) {
-                performMainItem(.backToMenu)
-            }
+        case .virtualPad:
+            toggleRow("Virtual Pad", systemImage: "gamecontroller", isOn: $settings.padVisible, focused: focused)
+        case .fullScreen:
+            toggleRow("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right", isOn: $settings.fullScreen, focused: focused)
+        // Turning the overlay back on restores whatever preset was last chosen in Settings,
+        // rather than dropping to Simple and quietly discarding the user's selection.
+        case .osd:
+            toggleRow("OSD", systemImage: "speedometer", isOn: osdBinding, focused: focused)
         }
     }
 
