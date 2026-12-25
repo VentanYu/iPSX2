@@ -33,15 +33,27 @@ enum SaveStateMode: String, CaseIterable {
 /// The Save States page shown as a secondary view inside the in-game side panel. Touch keeps the
 /// Load/Save mode picker and context menu; a connected controller drives it with direct buttons.
 struct SaveStatePanelView: View {
+    private enum ArmedSaveAction: Equatable {
+        case overwrite(Int)
+        case delete(Int)
+
+        var slotIndex: Int {
+            switch self {
+            case .overwrite(let index), .delete(let index): return index
+            }
+        }
+    }
+
     @Binding var focusSlot: Int
     let bottomInset: CGFloat
+    let cancelToken: Int
     let onLoaded: () -> Void
     let onBack: () -> Void
 
     @State private var slots: [SaveStateSlot] = []
     @State private var mode: SaveStateMode = .load
-    @State private var confirmSlot: SaveStateSlot? = nil
-    @State private var deleteSlot: SaveStateSlot? = nil
+    @State private var armedAction: ArmedSaveAction? = nil
+    @State private var rowFrames: [Int: CGRect] = [:]
     @State private var banner: String? = nil
     @State private var gamepad = GamepadObserver.shared
     @State private var settings = SettingsStore.shared
@@ -71,6 +83,9 @@ struct SaveStatePanelView: View {
         .onChange(of: gamepad.uiActionCount) { _, _ in
             handleAction(gamepad.consumeLastAction())
         }
+        .onChange(of: cancelToken) { _, _ in
+            disarm()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("iPSX2SaveStateSaved"))) { _ in
             reload()
             flash("Saved")
@@ -82,30 +97,6 @@ struct SaveStatePanelView: View {
             } else {
                 flash("Load failed")
             }
-        }
-        .confirmationDialog(
-            confirmSlot.map { "Overwrite Slot \($0.index)?" } ?? "",
-            isPresented: Binding(get: { confirmSlot != nil }, set: { if !$0 { confirmSlot = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button("Overwrite", role: .destructive) {
-                performOverwrite()
-            }
-            Button("Cancel", role: .cancel) { confirmSlot = nil }
-        } message: {
-            Text("The existing state in this slot will be replaced.")
-        }
-        .confirmationDialog(
-            deleteSlot.map { "Delete Slot \($0.index)?" } ?? "",
-            isPresented: Binding(get: { deleteSlot != nil }, set: { if !$0 { deleteSlot = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button("Delete", role: .destructive) {
-                performDelete()
-            }
-            Button("Cancel", role: .cancel) { deleteSlot = nil }
-        } message: {
-            Text("This also removes the slot's backup, and cannot be undone.")
         }
     }
 
@@ -156,6 +147,16 @@ struct SaveStatePanelView: View {
             }
         }
         .animation(.snappy, value: banner)
+        .animation(.snappy(duration: 0.2), value: armedAction)
+        .simultaneousGesture(
+            SpatialTapGesture(coordinateSpace: .named("panel"))
+                .onEnded { value in
+                    guard let armedAction, let frame = rowFrames[armedAction.slotIndex] else { return }
+                    if !frame.contains(value.location) {
+                        disarm()
+                    }
+                }
+        )
     }
 
     private var tips: some View {
@@ -183,68 +184,92 @@ struct SaveStatePanelView: View {
     private func slotRow(_ slot: SaveStateSlot) -> some View {
         let enabled = (mode == .save) || slot.exists
         let focused = gamepad.isConnected && focusSlot == slot.index
+        let armed = armedAction?.slotIndex == slot.index
 
         return Button {
             tap(slot)
         } label: {
-            HStack(spacing: 12) {
-                Text("\(slot.index)")
-                    .font(.headline.monospacedDigit())
-                    .frame(width: 22, alignment: .leading)
+            Group {
+                if armed, let armedAction {
+                    Label(armedTitle(armedAction), systemImage: armedIcon(armedAction))
+                        .labelStyle(PanelLabelStyle())
+                        .foregroundStyle(PanelRowTone.confirming.foreground)
+                        .contentTransition(.opacity)
+                        .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .panelHighlight(focused: true, shape: .rounded, tone: .confirming)
+                } else {
+                    HStack(spacing: 12) {
+                        Text("\(slot.index)")
+                            .font(.headline.monospacedDigit())
+                            .frame(width: 22, alignment: .leading)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    if slot.exists, let date = slot.date {
-                        Text(Self.absolute.string(from: date))
-                            .font(.caption.weight(.medium))
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                        Text(Self.relative.localizedString(for: date, relativeTo: Date()))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    } else {
-                        Text("Empty")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            if slot.exists, let date = slot.date {
+                                Text(Self.absolute.string(from: date))
+                                    .font(.caption.weight(.medium))
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                                Text(Self.relative.localizedString(for: date, relativeTo: Date()))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            } else {
+                                Text("Empty")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        thumbnail(slot)
                     }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .opacity(enabled ? 1.0 : 0.4)
+                    .panelHighlight(focused: focused, shape: .rounded)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                thumbnail(slot)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .opacity(enabled ? 1.0 : 0.4)
-            .panelHighlight(focused: focused, shape: .rounded)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!enabled)
+        .disabled(!enabled && !armed)
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .named("panel"))
+        } action: { frame in
+            rowFrames[slot.index] = frame
+        }
         .contextMenu {
             if slot.exists {
                 Button {
+                    disarm()
                     iPSX2Bridge.loadState(fromSlot: Int32(slot.index), backup: false)
                     haptic(.medium)
                 } label: { Label("Load", systemImage: "tray.and.arrow.down") }
 
                 Button {
-                    confirmSlot = slot
+                    arm(.overwrite(slot.index))
                 } label: { Label("Overwrite", systemImage: "tray.and.arrow.up") }
 
                 if slot.hasBackup {
                     Button {
+                        disarm()
                         iPSX2Bridge.loadState(fromSlot: Int32(slot.index), backup: true)
                         haptic(.medium)
                     } label: { Label("Load Backup", systemImage: "clock.arrow.circlepath") }
                 }
 
                 Divider()
-                Button(role: .destructive) { deleteSlot = slot } label: {
+                Button(role: .destructive) {
+                    arm(.delete(slot.index))
+                } label: {
                     Label("Delete", systemImage: "trash")
                 }
             } else {
                 Button {
+                    disarm()
                     save(slot.index)
                 } label: { Label("Save Here", systemImage: "tray.and.arrow.up") }
             }
@@ -252,6 +277,25 @@ struct SaveStatePanelView: View {
         .accessibilityLabel(slot.exists
             ? "Slot \(slot.index), saved \(slot.date.map { Self.relative.localizedString(for: $0, relativeTo: Date()) } ?? "")"
             : "Slot \(slot.index), empty")
+    }
+
+    private func armedTitle(_ action: ArmedSaveAction) -> String {
+        let verb: String
+        switch action {
+        case .overwrite: verb = "overwrite"
+        case .delete: verb = "delete"
+        }
+        return gamepad.isConnected ? "Press again to \(verb)" : "Tap again to \(verb)"
+    }
+
+    private func armedIcon(_ action: ArmedSaveAction) -> String {
+        if gamepad.isConnected {
+            return settings.confirmButton == .circle ? "circle" : "xmark"
+        }
+        switch action {
+        case .overwrite: return "tray.and.arrow.up"
+        case .delete: return "trash"
+        }
     }
 
     private func thumbnail(_ slot: SaveStateSlot) -> some View {
@@ -299,6 +343,11 @@ struct SaveStatePanelView: View {
     // MARK: - Touch actions
 
     private func tap(_ slot: SaveStateSlot) {
+        if let armed = armedAction, armed.slotIndex == slot.index {
+            confirm(armed)
+            return
+        }
+        disarm()
         switch mode {
         case .load:
             guard slot.exists else { return }
@@ -306,10 +355,37 @@ struct SaveStatePanelView: View {
             haptic(.medium)
         case .save:
             if slot.exists {
-                confirmSlot = slot
+                arm(.overwrite(slot.index))
             } else {
                 save(slot.index)
             }
+        }
+    }
+
+    private func arm(_ action: ArmedSaveAction) {
+        withAnimation(.snappy(duration: 0.2)) {
+            armedAction = action
+        }
+    }
+
+    private func disarm() {
+        guard armedAction != nil else { return }
+        withAnimation(.snappy(duration: 0.2)) {
+            armedAction = nil
+        }
+    }
+
+    private func confirm(_ action: ArmedSaveAction) {
+        withAnimation(.snappy(duration: 0.2)) {
+            armedAction = nil
+        }
+        switch action {
+        case .overwrite(let index):
+            save(index)
+        case .delete(let index):
+            _ = iPSX2Bridge.deleteState(inSlot: Int32(index))
+            reload()
+            haptic(.rigid)
         }
     }
 
@@ -342,16 +418,28 @@ struct SaveStatePanelView: View {
     private func handleAction(_ action: GamepadUIAction?) {
         guard let action else { return }
 
-        // A confirmation dialog consumes confirm/back until it is dismissed.
-        if confirmSlot != nil {
-            if action == .confirm { performOverwrite() }
-            else if action == .back { confirmSlot = nil }
-            return
-        }
-        if deleteSlot != nil {
-            if action == .confirm { performDelete() }
-            else if action == .back { deleteSlot = nil }
-            return
+        if let armed = armedAction {
+            switch action {
+            case .confirm:
+                confirm(armed)
+                return
+            case .save:
+                if case .overwrite = armed {
+                    confirm(armed)
+                    return
+                }
+            case .delete:
+                if case .delete = armed {
+                    confirm(armed)
+                    return
+                }
+            case .back:
+                disarm()
+                return
+            default:
+                break
+            }
+            disarm()
         }
 
         if action == .back {
@@ -372,13 +460,13 @@ struct SaveStatePanelView: View {
         case .save:
             guard let slot = focusedSlot else { return }
             if slot.exists {
-                confirmSlot = slot
+                arm(.overwrite(slot.index))
             } else {
                 save(slot.index)
             }
         case .delete:
             guard let slot = focusedSlot, slot.exists else { return }
-            deleteSlot = slot
+            arm(.delete(slot.index))
         case .back:
             break
         }
@@ -393,21 +481,5 @@ struct SaveStatePanelView: View {
         let current = slots.firstIndex { $0.index == focusSlot } ?? 0
         let target = ((current + delta) % slots.count + slots.count) % slots.count
         focusSlot = slots[target].index
-    }
-
-    private func performOverwrite() {
-        if let slot = confirmSlot {
-            save(slot.index)
-        }
-        confirmSlot = nil
-    }
-
-    private func performDelete() {
-        if let slot = deleteSlot {
-            _ = iPSX2Bridge.deleteState(inSlot: Int32(slot.index))
-            reload()
-            haptic(.rigid)
-        }
-        deleteSlot = nil
     }
 }

@@ -39,55 +39,34 @@ struct GamePanelView: View {
     let banner: String?
     let limiter: iPSX2LimiterMode
     let controllerConnected: Bool
+    let confirmButton: ConfirmButton
+    let armedItem: PanelItem?
     let osdOn: Binding<Bool>
     let padVisible: Binding<Bool>
     let fullScreen: Binding<Bool>
 
+    let onCancelArmed: () -> Void
     let onClose: () -> Void
     let onBackToMain: () -> Void
     let onSetLimiter: (iPSX2LimiterMode) -> Void
     let onAction: (PanelItem) -> Void
     let onLoaded: () -> Void
 
+    @State private var destructiveFrames: [PanelItem: CGRect] = [:]
+    @State private var saveCancelToken = 0
+
+    private var confirmSymbol: String {
+        confirmButton == .circle ? "circle" : "xmark"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                if panelPage == .saveStates {
-                    Button {
-                        onBackToMain()
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.headline.weight(.semibold))
-                            .frame(width: 32, height: 32)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Back")
-                    Text("Save States")
-                        .font(.title3.weight(.semibold))
-                } else {
-                    Text("Menu")
-                        .font(.title3.weight(.semibold))
-                }
-                Spacer()
-                Button {
-                    onClose()
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.title2)
-                        .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close Menu")
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, topInset + 12)
-            .padding(.bottom, 8)
-
+            header
             if panelPage == .saveStates {
                 SaveStatePanelView(
                     focusSlot: $saveFocusSlot,
                     bottomInset: bottomInset,
+                    cancelToken: saveCancelToken,
                     onLoaded: onLoaded,
                     onBack: onBackToMain
                 )
@@ -109,7 +88,52 @@ struct GamePanelView: View {
         .frame(width: width, alignment: .leading)
         .frame(maxHeight: .infinity, alignment: .top)
         .contentShape(Rectangle())
+        .coordinateSpace(name: "panel")
         .ignoresSafeArea()
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            if panelPage == .saveStates {
+                Button {
+                    onBackToMain()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.headline.weight(.semibold))
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back")
+                Text("Save States")
+                    .font(.title3.weight(.semibold))
+            } else {
+                Text("Menu")
+                    .font(.title3.weight(.semibold))
+            }
+            Spacer()
+            Button {
+                onClose()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.title2)
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close Menu")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, topInset + 12)
+        .padding(.bottom, 8)
+        .contentShape(Rectangle())
+        .simultaneousGesture(
+            SpatialTapGesture(coordinateSpace: .named("panel"))
+                .onEnded { _ in
+                    // Touching any non-row header area cancels an armed confirmation.
+                    onCancelArmed()
+                    saveCancelToken += 1
+                }
+        )
     }
 
     private var mainPanelList: some View {
@@ -137,6 +161,16 @@ struct GamePanelView: View {
                 }
             }
         }
+        .simultaneousGesture(
+            SpatialTapGesture(coordinateSpace: .named("panel"))
+                .onEnded { value in
+                    guard let armedItem, let frame = destructiveFrames[armedItem] else { return }
+                    if !frame.contains(value.location) {
+                        onCancelArmed()
+                    }
+                }
+        )
+        .animation(.snappy(duration: 0.2), value: armedItem)
     }
 
     private static func shouldInsertDivider(before item: PanelItem) -> Bool {
@@ -153,13 +187,9 @@ struct GamePanelView: View {
         // Several settings only take effect on a fresh boot. Without this the only way to
         // get one was to leave the game, stop the VM and start it again from the library.
         case .restart:
-            actionRow("Restart", systemImage: "arrow.clockwise", focused: focused) {
-                onAction(.restart)
-            }
+            destructiveRow("Restart", systemImage: "arrow.clockwise", item: .restart, armedVerb: "restart", focused: focused)
         case .exit:
-            actionRow("Quit Game", systemImage: "power", focused: focused) {
-                onAction(.exit)
-            }
+            destructiveRow("Quit Game", systemImage: "power", item: .exit, armedVerb: "quit", focused: focused)
         case .backToLibrary:
             actionRow("Back to Library", systemImage: "list.bullet", focused: focused) {
                 onAction(.backToLibrary)
@@ -182,24 +212,51 @@ struct GamePanelView: View {
         // you want one tap to go fast and one tap to come back, not a menu of four modes.
         // Selecting one clears the other, since the limiter holds a single mode.
         case .fastForward:
-            toggleRow("Fast Forward", systemImage: "forward.fill", isOn: Binding(
+            toggleRow("Fast Forward", systemImage: "forward.fill", isOn: cancelling(Binding(
                 get: { limiter == .turbo },
                 set: { on in onSetLimiter(on ? .turbo : .normal) }
-            ), focused: focused)
+            )), focused: focused)
         case .slowMotion:
-            toggleRow("Slow Motion", systemImage: "backward.fill", isOn: Binding(
+            toggleRow("Slow Motion", systemImage: "backward.fill", isOn: cancelling(Binding(
                 get: { limiter == .slowMotion },
                 set: { on in onSetLimiter(on ? .slowMotion : .normal) }
-            ), focused: focused)
+            )), focused: focused)
         case .virtualPad:
-            toggleRow("Virtual Pad", systemImage: "gamecontroller", isOn: padVisible, focused: focused)
+            toggleRow("Virtual Pad", systemImage: "gamecontroller", isOn: cancelling(padVisible), focused: focused)
         case .fullScreen:
-            toggleRow("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right", isOn: fullScreen, focused: focused)
+            toggleRow("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right", isOn: cancelling(fullScreen), focused: focused)
         // Turning the overlay back on restores whatever preset was last chosen in Settings,
         // rather than dropping to Simple and quietly discarding the user's selection.
         case .osd:
-            toggleRow("OSD", systemImage: "speedometer", isOn: osdOn, focused: focused)
+            toggleRow("OSD", systemImage: "speedometer", isOn: cancelling(osdOn), focused: focused)
         }
+    }
+
+    private func destructiveRow(_ title: String, systemImage: String, item: PanelItem, armedVerb: String, focused: Bool) -> some View {
+        let armed = armedItem == item
+        let displayTitle = armed
+            ? (controllerConnected ? "Press again to \(armedVerb)" : "Tap again to \(armedVerb)")
+            : title
+        let displayIcon = armed && controllerConnected ? confirmSymbol : systemImage
+
+        return actionRow(displayTitle, systemImage: displayIcon, focused: focused, tone: armed ? .confirming : .destructive) {
+            onAction(item)
+        }
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .named("panel"))
+        } action: { frame in
+            destructiveFrames[item] = frame
+        }
+    }
+
+    private func cancelling(_ binding: Binding<Bool>) -> Binding<Bool> {
+        Binding(
+            get: { binding.wrappedValue },
+            set: { newValue in
+                onCancelArmed()
+                binding.wrappedValue = newValue
+            }
+        )
     }
 
     private func toggleRow(_ title: String, systemImage: String, isOn: Binding<Bool>, focused: Bool) -> some View {
@@ -213,17 +270,18 @@ struct GamePanelView: View {
         .panelRowHighlight(focused)
     }
 
-    private func actionRow(_ title: String, systemImage: String, focused: Bool, action: @escaping () -> Void) -> some View {
+    private func actionRow(_ title: String, systemImage: String, focused: Bool, tone: PanelRowTone = .normal, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: systemImage)
                 .labelStyle(PanelLabelStyle())
-                .foregroundStyle(.primary)
+                .foregroundStyle(tone.foreground)
+                .contentTransition(.opacity)
                 .frame(maxWidth: .infinity, minHeight: PanelMetrics.rowHeight, alignment: .leading)
                 .padding(.horizontal, 8)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .panelRowHighlight(focused)
+        .panelRowHighlight(focused, tone: tone)
     }
 
     private var sectionDivider: some View {
@@ -232,4 +290,3 @@ struct GamePanelView: View {
             .padding(.vertical, 4)
     }
 }
-

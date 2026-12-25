@@ -1,4 +1,4 @@
-// PanelStyle.swift — Shared metrics, label style, and highlight shapes for the in-game panel
+// PanelStyle.swift — Shared metrics, label style, and row tones for the in-game panel
 // SPDX-License-Identifier: GPL-3.0+
 
 import SwiftUI
@@ -9,6 +9,43 @@ enum PanelMetrics {
     /// Half the main row height: used by the main capsule and the secondary rounded highlight.
     static let highlightRadius: CGFloat = rowHeight / 2
     static let iconSide: CGFloat = 22
+}
+
+/// Visual state of a panel row. Confirming is the inline "press again" destructive state.
+enum PanelRowTone {
+    case normal
+    case destructive
+    case confirming
+
+    var foreground: Color {
+        switch self {
+        case .normal: return .primary
+        case .destructive: return .red
+        case .confirming: return .white
+        }
+    }
+
+    func fill(focused: Bool) -> Color {
+        switch self {
+        case .normal:
+            return focused ? Color.accentColor.opacity(0.22) : .clear
+        case .destructive:
+            return focused ? Color.red.opacity(0.22) : .clear
+        case .confirming:
+            return .red
+        }
+    }
+
+    func stroke(focused: Bool) -> Color {
+        switch self {
+        case .normal:
+            return focused ? .accentColor : .clear
+        case .destructive:
+            return focused ? .red : .clear
+        case .confirming:
+            return .clear
+        }
+    }
 }
 
 /// Keeps every row icon centered in the same square so titles line up across items.
@@ -30,44 +67,33 @@ enum PanelRowShape {
 extension View {
     /// Highlight fill/stroke without extra layout padding.
     @ViewBuilder
-    func panelHighlight(focused: Bool, shape: PanelRowShape, destructive: Bool = false) -> some View {
+    func panelHighlight(focused: Bool, shape: PanelRowShape, tone: PanelRowTone = .normal) -> some View {
         switch shape {
         case .capsule:
             self
                 .background(
-                    Capsule().fill(highlightFill(focused: focused, destructive: destructive))
+                    Capsule().fill(tone.fill(focused: focused))
                 )
                 .overlay(
-                    Capsule().strokeBorder(highlightStroke(focused: focused, destructive: destructive), lineWidth: 2)
+                    Capsule().strokeBorder(tone.stroke(focused: focused), lineWidth: 2)
                 )
         case .rounded:
             let cornerRadius = PanelMetrics.highlightRadius
             self
                 .background(
                     RoundedRectangle(cornerRadius: cornerRadius)
-                        .fill(highlightFill(focused: focused, destructive: destructive))
+                        .fill(tone.fill(focused: focused))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: cornerRadius)
-                        .strokeBorder(highlightStroke(focused: focused, destructive: destructive), lineWidth: 2)
+                        .strokeBorder(tone.stroke(focused: focused), lineWidth: 2)
                 )
         }
     }
 
     /// Main-panel row highlight with its standard horizontal inset.
-    func panelRowHighlight(_ focused: Bool, shape: PanelRowShape = .capsule, destructive: Bool = false) -> some View {
-        panelHighlight(focused: focused, shape: shape, destructive: destructive)
+    func panelRowHighlight(_ focused: Bool, shape: PanelRowShape = .capsule, tone: PanelRowTone = .normal) -> some View {
+        panelHighlight(focused: focused, shape: shape, tone: tone)
             .padding(.horizontal, 8)
-    }
-
-    private func highlightFill(focused: Bool, destructive: Bool) -> Color {
-        guard focused else { return .clear }
-        let base = destructive ? Color.red : Color.accentColor
-        return base.opacity(0.22)
-    }
-
-    private func highlightStroke(focused: Bool, destructive: Bool) -> Color {
-        guard focused else { return .clear }
-        return destructive ? .red : .accentColor
     }
 }

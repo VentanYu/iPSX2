@@ -15,7 +15,7 @@ struct GameScreenView: View {
     @State private var isLandscapeNow = false
     @State private var panelBanner: String? = nil
     @State private var quickLoadPending = false
-    @State private var showExitConfirmation = false
+    @State private var armedMainItem: PanelItem? = nil
     /// What the OSD toggle comes back to. Seeded from the stored preset on appear so that a
     /// session which starts with the overlay off still has something to restore.
     @State private var lastOsdPreset: OsdPreset = .simple
@@ -85,9 +85,12 @@ struct GameScreenView: View {
                         banner: panelBanner,
                         limiter: limiter,
                         controllerConnected: gamepad.isConnected,
+                        confirmButton: settings.confirmButton,
+                        armedItem: armedMainItem,
                         osdOn: osdBinding,
                         padVisible: $settings.padVisible,
                         fullScreen: $settings.fullScreen,
+                        onCancelArmed: { cancelArmedMain() },
                         onClose: { closePanel() },
                         onBackToMain: { backToMainPanel() },
                         onSetLimiter: { setLimiter($0) },
@@ -105,18 +108,6 @@ struct GameScreenView: View {
         }
         .onChange(of: settings.fullScreen) { _, newValue in
             iPSX2Bridge.setFullScreen(newValue)
-        }
-        .confirmationDialog(
-            "Quit Game?",
-            isPresented: $showExitConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Quit", role: .destructive) {
-                quitGame()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This will shut down the running game. All unsaved progress will be lost.")
         }
         .onChange(of: showPanel) { _, _ in
             syncPausedState()
@@ -197,6 +188,7 @@ struct GameScreenView: View {
     private func openPanel() {
         guard !showPanel else { return }
         panelPage = .main
+        armedMainItem = nil
         let items = mainItems(isLandscape: isLandscapeNow)
         mainFocus = resolvedMainFocus(in: items)
         showPanel = true
@@ -204,12 +196,21 @@ struct GameScreenView: View {
 
     private func closePanel() {
         guard showPanel else { return }
+        armedMainItem = nil
         showPanel = false
         panelPage = .main
     }
 
     private func backToMainPanel() {
+        armedMainItem = nil
         panelPage = .main
+    }
+
+    private func cancelArmedMain() {
+        guard armedMainItem != nil else { return }
+        withAnimation(.snappy(duration: 0.2)) {
+            armedMainItem = nil
+        }
     }
 
     private func togglePanelFromGamepad() {
@@ -251,16 +252,25 @@ struct GameScreenView: View {
     }
 
     private func performMainItem(_ item: PanelItem) {
+        let destructive = item == .restart || item == .exit
+        if destructive {
+            if armedMainItem == item {
+                armedMainItem = nil
+                executeDestructive(item)
+            } else {
+                withAnimation(.snappy(duration: 0.2)) {
+                    armedMainItem = item
+                }
+            }
+            return
+        }
+
+        armedMainItem = nil
         switch item {
         case .resume:
             closePanel()
-        case .restart:
-            if let path = appState.runningGamePath, let title = appState.runningGameName {
-                closePanel()
-                appState.shutdownAndBoot(path: path, title: title)
-            }
-        case .exit:
-            showExitConfirmation = true
+        case .restart, .exit:
+            break
         case .backToLibrary:
             closePanel()
             appState.returnToMenu()
@@ -286,8 +296,22 @@ struct GameScreenView: View {
         }
     }
 
+    private func executeDestructive(_ item: PanelItem) {
+        switch item {
+        case .restart:
+            if let path = appState.runningGamePath, let title = appState.runningGameName {
+                closePanel()
+                appState.shutdownAndBoot(path: path, title: title)
+            }
+        case .exit:
+            quitGame()
+        default:
+            break
+        }
+    }
+
     private func quitGame() {
-        showExitConfirmation = false
+        armedMainItem = nil
         closePanel()
         iPSX2Bridge.requestVMStop()
         appState.runningGameName = nil
@@ -299,15 +323,6 @@ struct GameScreenView: View {
         guard showPanel, panelPage == .main else { return }
         guard let action = gamepad.consumeLastAction() else { return }
 
-        if showExitConfirmation {
-            if action == .confirm {
-                quitGame()
-            } else if action == .back {
-                showExitConfirmation = false
-            }
-            return
-        }
-
         let items = mainItems(isLandscape: isLandscapeNow)
         guard !items.isEmpty else { return }
         let current = resolvedMainFocus(in: items)
@@ -315,14 +330,20 @@ struct GameScreenView: View {
 
         switch action {
         case .up:
+            cancelArmedMain()
             mainFocus = items[(index - 1 + items.count) % items.count]
         case .down:
+            cancelArmedMain()
             mainFocus = items[(index + 1) % items.count]
         case .confirm:
             mainFocus = current
             performMainItem(current)
         case .back:
-            closePanel()
+            if armedMainItem != nil {
+                cancelArmedMain()
+            } else {
+                closePanel()
+            }
         case .save, .delete:
             break
         }
