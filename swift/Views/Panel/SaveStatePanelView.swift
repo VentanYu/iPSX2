@@ -216,14 +216,7 @@ struct SaveStatePanelView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
             .opacity(enabled ? 1.0 : 0.4)
-            .background(
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(focused ? Color.accentColor.opacity(0.22) : Color.clear)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(focused ? Color.accentColor : Color.clear, lineWidth: 2)
-            )
+            .panelHighlight(focused: focused, shape: .rounded)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

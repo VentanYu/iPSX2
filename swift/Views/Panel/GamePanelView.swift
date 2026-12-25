@@ -205,20 +205,21 @@ struct GamePanelView: View {
     private func toggleRow(_ title: String, systemImage: String, isOn: Binding<Bool>, focused: Bool) -> some View {
         Toggle(isOn: isOn) {
             Label(title, systemImage: systemImage)
+                .labelStyle(PanelLabelStyle())
         }
         .toggleStyle(.switch)
         .padding(.horizontal, 8)
-        .padding(.vertical, 10)
+        .frame(height: PanelMetrics.rowHeight)
         .panelRowHighlight(focused)
     }
 
     private func actionRow(_ title: String, systemImage: String, focused: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: systemImage)
+                .labelStyle(PanelLabelStyle())
                 .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: PanelMetrics.rowHeight, alignment: .leading)
                 .padding(.horizontal, 8)
-                .padding(.vertical, 12)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -232,17 +233,3 @@ struct GamePanelView: View {
     }
 }
 
-private extension View {
-    func panelRowHighlight(_ focused: Bool) -> some View {
-        self
-            .background(
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(focused ? Color.accentColor.opacity(0.22) : Color.clear)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(focused ? Color.accentColor : Color.clear, lineWidth: 2)
-            )
-            .padding(.horizontal, 8)
-    }
-}

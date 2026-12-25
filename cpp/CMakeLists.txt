@@ -183,6 +183,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
         ${CMAKE_SOURCE_DIR}/../swift/Views/HelpView.swift
         ${CMAKE_SOURCE_DIR}/../swift/Views/GameScreenView.swift
         ${CMAKE_SOURCE_DIR}/../swift/Views/Panel/GamePanelView.swift
+        ${CMAKE_SOURCE_DIR}/../swift/Views/Panel/PanelStyle.swift
         ${CMAKE_SOURCE_DIR}/../swift/Views/Panel/SaveStatePanelView.swift
         ${CMAKE_SOURCE_DIR}/../swift/Views/MetalGameView.swift
         ${CMAKE_SOURCE_DIR}/../swift/Views/EmulatorView.swift
