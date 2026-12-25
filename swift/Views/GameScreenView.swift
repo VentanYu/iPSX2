@@ -16,6 +16,8 @@ struct GameScreenView: View {
     @State private var panelBanner: String? = nil
     @State private var quickLoadPending = false
     @State private var armedMainItem: PanelItem? = nil
+    @State private var controllerPulseItem: PanelItem? = nil
+    @State private var controllerPulseNonce = 0
     /// What the OSD toggle comes back to. Seeded from the stored preset on appear so that a
     /// session which starts with the overlay off still has something to restore.
     @State private var lastOsdPreset: OsdPreset = .simple
@@ -87,6 +89,8 @@ struct GameScreenView: View {
                         controllerConnected: gamepad.isConnected,
                         confirmButton: settings.confirmButton,
                         armedItem: armedMainItem,
+                        controllerPulseItem: controllerPulseItem,
+                        controllerPulseNonce: controllerPulseNonce,
                         osdOn: osdBinding,
                         padVisible: $settings.padVisible,
                         fullScreen: $settings.fullScreen,
@@ -343,6 +347,8 @@ struct GameScreenView: View {
             mainFocus = items[(index + 1) % items.count]
         case .confirm:
             mainFocus = current
+            controllerPulseItem = current
+            controllerPulseNonce += 1
             performMainItem(current)
         case .back:
             if armedMainItem != nil {

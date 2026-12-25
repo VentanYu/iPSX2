@@ -51,6 +51,15 @@ enum PanelRowTone {
             return .clear
         }
     }
+
+    /// Tint drawn behind the row content while the button is pressed.
+    var pressedOverlay: Color {
+        switch self {
+        case .normal: return Color.accentColor.opacity(0.30)
+        case .destructive: return Color.red.opacity(0.30)
+        case .confirming: return Color.white.opacity(0.18)
+        }
+    }
 }
 
 /// Keeps every row icon centered in the same square so titles line up across items.
@@ -67,12 +76,19 @@ struct PanelLabelStyle: LabelStyle {
 enum PanelRowShape {
     case capsule
     case rounded
+
+    var anyShape: AnyShape {
+        switch self {
+        case .capsule: return AnyShape(Capsule())
+        case .rounded: return AnyShape(RoundedRectangle(cornerRadius: PanelMetrics.highlightRadius))
+        }
+    }
 }
 
 /// Fill behind a row. The confirming (destructive armed) state sweeps a solid red fill in from
 /// the leading edge instead of just snapping the background color.
-private struct PanelRowFill<S: InsettableShape>: View {
-    let shape: S
+private struct PanelRowFill: View {
+    let shape: AnyShape
     let tone: PanelRowTone
     let focused: Bool
 
@@ -91,22 +107,99 @@ private struct PanelRowFill<S: InsettableShape>: View {
     }
 }
 
-extension View {
-    /// Highlight fill/stroke without extra layout padding.
+/// Touch feedback for a panel row button. The press tint sits behind the label so text stays
+/// bright. Press-in, hold, and the brief post-release pulse all drive the same symmetric spring
+/// for both the scale and the tint.
+private struct PanelButtonStyle: ButtonStyle {
+    let focused: Bool
+    let tone: PanelRowTone
+    let shape: PanelRowShape
+    let pulse: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed || pulse
+        let geometry = shape.anyShape
+
+        return configuration.label
+            .background {
+                ZStack {
+                    PanelRowFill(shape: geometry, tone: tone, focused: focused)
+                    geometry
+                        .fill(tone.pressedOverlay)
+                        .opacity(pressed ? 1 : 0)
+                }
+            }
+            .overlay {
+                shapeStroke
+            }
+            .scaleEffect(pressed ? 0.96 : 1)
+            .animation(.spring(response: 0.28, dampingFraction: 0.6), value: pressed)
+    }
+
     @ViewBuilder
-    func panelHighlight(focused: Bool, shape: PanelRowShape, tone: PanelRowTone = .normal) -> some View {
+    private var shapeStroke: some View {
         switch shape {
         case .capsule:
-            highlighted(as: Capsule(), focused: focused, tone: tone)
+            Capsule().strokeBorder(tone.stroke(focused: focused), lineWidth: 2)
         case .rounded:
-            highlighted(as: RoundedRectangle(cornerRadius: PanelMetrics.highlightRadius), focused: focused, tone: tone)
+            RoundedRectangle(cornerRadius: PanelMetrics.highlightRadius)
+                .strokeBorder(tone.stroke(focused: focused), lineWidth: 2)
+        }
+    }
+}
+
+/// Button wrapper that adds a short press pulse on activation so a quick tap still visibly
+/// compresses even if the finger was lifted before the next frame. Controller activation goes
+/// through the panel's orchestration code rather than this Button, so pulsing stays touch-only.
+struct PanelRowButton<Label: View>: View {
+    let focused: Bool
+    let tone: PanelRowTone
+    let shape: PanelRowShape
+    let pulseToken: Int
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+
+    @State private var pulse = false
+    @State private var pulseTask: Task<Void, Never>?
+
+    var body: some View {
+        Button {
+            triggerPulse()
+            action()
+        } label: {
+            label()
+        }
+        .buttonStyle(PanelButtonStyle(focused: focused, tone: tone, shape: shape, pulse: pulse))
+        .onChange(of: pulseToken) { _, newValue in
+            if newValue != 0 { triggerPulse() }
         }
     }
 
-    private func highlighted<S: InsettableShape>(as shape: S, focused: Bool, tone: PanelRowTone) -> some View {
+    private func triggerPulse() {
+        pulseTask?.cancel()
+        pulse = true
+        pulseTask = Task {
+            try? await Task.sleep(for: .milliseconds(110))
+            guard !Task.isCancelled else { return }
+            pulse = false
+        }
+    }
+}
+
+extension View {
+    /// Highlight fill/stroke without extra layout padding.
+    func panelHighlight(focused: Bool, shape: PanelRowShape, tone: PanelRowTone = .normal) -> some View {
         self
-            .background(PanelRowFill(shape: shape, tone: tone, focused: focused))
-            .overlay(shape.strokeBorder(tone.stroke(focused: focused), lineWidth: 2))
+            .background(PanelRowFill(shape: shape.anyShape, tone: tone, focused: focused))
+            .overlay {
+                switch shape {
+                case .capsule:
+                    Capsule().strokeBorder(tone.stroke(focused: focused), lineWidth: 2)
+                case .rounded:
+                    RoundedRectangle(cornerRadius: PanelMetrics.highlightRadius)
+                        .strokeBorder(tone.stroke(focused: focused), lineWidth: 2)
+                }
+            }
     }
 
     /// Main-panel row highlight with its standard horizontal inset.

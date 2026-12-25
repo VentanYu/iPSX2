@@ -54,6 +54,8 @@ struct SaveStatePanelView: View {
     @State private var mode: SaveStateMode = .load
     @State private var armedAction: ArmedSaveAction? = nil
     @State private var rowFrames: [Int: CGRect] = [:]
+    @State private var controllerPulseSlot: Int? = nil
+    @State private var controllerPulseNonce = 0
     @State private var banner: String? = nil
     @State private var gamepad = GamepadObserver.shared
     @State private var settings = SettingsStore.shared
@@ -186,9 +188,13 @@ struct SaveStatePanelView: View {
         let focused = gamepad.isConnected && focusSlot == slot.index
         let armed = armedAction?.slotIndex == slot.index
 
-        return Button {
-            tap(slot)
-        } label: {
+        return PanelRowButton(
+            focused: armed || focused,
+            tone: armed ? .confirming : .normal,
+            shape: .rounded,
+            pulseToken: controllerPulseSlot == slot.index ? controllerPulseNonce : 0,
+            action: { tap(slot) }
+        ) {
             ZStack(alignment: .leading) {
                 if armed, let armedAction {
                     Label(armedTitle(armedAction), systemImage: armedIcon(armedAction))
@@ -230,10 +236,8 @@ struct SaveStatePanelView: View {
             .opacity(armed ? 1 : (enabled ? 1.0 : 0.4))
             .padding(8)
             .padding(.leading, 4)
-            .panelHighlight(focused: armed || focused, shape: .rounded, tone: armed ? .confirming : .normal)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .disabled(!enabled && !armed)
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .named("panel"))
@@ -426,6 +430,11 @@ struct SaveStatePanelView: View {
 
     // MARK: - Controller actions
 
+    private func triggerControllerPulse(_ slotIndex: Int) {
+        controllerPulseSlot = slotIndex
+        controllerPulseNonce += 1
+    }
+
     private func handleAction(_ action: GamepadUIAction?) {
         guard let action else { return }
 
@@ -433,11 +442,13 @@ struct SaveStatePanelView: View {
             switch action {
             case .save:
                 if case .overwrite = armed {
+                    triggerControllerPulse(armed.slotIndex)
                     confirm(armed)
                     return
                 }
             case .delete:
                 if case .delete = armed {
+                    triggerControllerPulse(armed.slotIndex)
                     confirm(armed)
                     return
                 }
@@ -463,10 +474,12 @@ struct SaveStatePanelView: View {
             moveFocus(1)
         case .confirm:
             guard let slot = focusedSlot, slot.exists else { return }
+            triggerControllerPulse(slot.index)
             iPSX2Bridge.loadState(fromSlot: Int32(slot.index), backup: false)
             haptic(.medium)
         case .save:
             guard let slot = focusedSlot else { return }
+            triggerControllerPulse(slot.index)
             if slot.exists {
                 arm(.overwrite(slot.index))
             } else {
@@ -474,6 +487,7 @@ struct SaveStatePanelView: View {
             }
         case .delete:
             guard let slot = focusedSlot, slot.exists else { return }
+            triggerControllerPulse(slot.index)
             arm(.delete(slot.index))
         case .back:
             break

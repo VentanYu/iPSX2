@@ -41,6 +41,8 @@ struct GamePanelView: View {
     let controllerConnected: Bool
     let confirmButton: ConfirmButton
     let armedItem: PanelItem?
+    let controllerPulseItem: PanelItem?
+    let controllerPulseNonce: Int
     let osdOn: Binding<Bool>
     let padVisible: Binding<Bool>
     let fullScreen: Binding<Bool>
@@ -182,7 +184,7 @@ struct GamePanelView: View {
     private func mainRow(_ item: PanelItem, focused: Bool) -> some View {
         switch item {
         case .resume:
-            actionRow("Resume", systemImage: "play.fill", focused: focused) {
+            actionRow("Resume", systemImage: "play.fill", focused: focused, pulseToken: rowPulseToken(.resume)) {
                 onAction(.resume)
             }
         // Several settings only take effect on a fresh boot. Without this the only way to
@@ -192,21 +194,21 @@ struct GamePanelView: View {
         case .exit:
             destructiveRow("Quit Game", systemImage: "power", item: .exit, armedVerb: "quit", focused: focused)
         case .backToLibrary:
-            actionRow("Back to Library", systemImage: "list.bullet", focused: focused) {
+            actionRow("Back to Library", systemImage: "list.bullet", focused: focused, pulseToken: rowPulseToken(.backToLibrary)) {
                 onAction(.backToLibrary)
             }
         // [S2] Quick slot 1 is here so the common case is one tap without opening a page;
         // the Save States page is for choosing a slot and seeing thumbnails.
         case .quickLoad:
-            actionRow("Quick Load", systemImage: "tray.and.arrow.down", focused: focused) {
+            actionRow("Quick Load", systemImage: "tray.and.arrow.down", focused: focused, pulseToken: rowPulseToken(.quickLoad)) {
                 onAction(.quickLoad)
             }
         case .quickSave:
-            actionRow("Quick Save", systemImage: "tray.and.arrow.up", focused: focused) {
+            actionRow("Quick Save", systemImage: "tray.and.arrow.up", focused: focused, pulseToken: rowPulseToken(.quickSave)) {
                 onAction(.quickSave)
             }
         case .saveStates:
-            actionRow("Save States…", systemImage: "square.stack", focused: focused) {
+            actionRow("Save States…", systemImage: "square.stack", focused: focused, pulseToken: rowPulseToken(.saveStates)) {
                 onAction(.saveStates)
             }
         // [SPEED] Fast-forward and slow-motion are toggles rather than a picker: during play
@@ -240,7 +242,7 @@ struct GamePanelView: View {
             : title
         let displayIcon = armed && controllerConnected ? confirmSymbol : systemImage
 
-        return actionRow(displayTitle, systemImage: displayIcon, focused: focused, tone: armed ? .confirming : .destructive) {
+        return actionRow(displayTitle, systemImage: displayIcon, focused: focused, tone: armed ? .confirming : .destructive, pulseToken: rowPulseToken(item)) {
             onAction(item)
         }
         .onGeometryChange(for: CGRect.self) { proxy in
@@ -273,8 +275,12 @@ struct GamePanelView: View {
         .panelRowHighlight(focused)
     }
 
-    private func actionRow(_ title: String, systemImage: String, focused: Bool, tone: PanelRowTone = .normal, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    private func rowPulseToken(_ item: PanelItem) -> Int {
+        controllerPulseItem == item ? controllerPulseNonce : 0
+    }
+
+    private func actionRow(_ title: String, systemImage: String, focused: Bool, tone: PanelRowTone = .normal, pulseToken: Int = 0, action: @escaping () -> Void) -> some View {
+        PanelRowButton(focused: focused, tone: tone, shape: .capsule, pulseToken: pulseToken, action: action) {
             ZStack(alignment: .leading) {
                 Label(title, systemImage: systemImage)
                     .labelStyle(PanelLabelStyle())
@@ -289,8 +295,7 @@ struct GamePanelView: View {
             .frame(maxWidth: .infinity, minHeight: PanelMetrics.rowHeight, maxHeight: PanelMetrics.rowHeight, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .panelRowHighlight(focused, tone: tone)
+        .padding(.horizontal, 8)
     }
 
     private var sectionDivider: some View {
