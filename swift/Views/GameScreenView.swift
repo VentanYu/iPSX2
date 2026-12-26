@@ -204,6 +204,8 @@ struct GameScreenView: View {
     private func closePanel() {
         guard showPanel else { return }
         armedMainItem = nil
+        // Buttons held for panel navigation (e.g. Circle on Resume) must not leak into the game.
+        iPSX2Bridge.suppressGamepadUntilRelease()
         showPanel = false
         panelPage = .main
     }
